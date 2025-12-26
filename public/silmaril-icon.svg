@@ -1,0 +1,43 @@
+<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="wireGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fffef5" stop-opacity="0.9" />
+      <stop offset="50%" stop-color="#c9a227" stop-opacity="0.7" />
+      <stop offset="100%" stop-color="#8a7520" stop-opacity="0.4" />
+    </linearGradient>
+    <radialGradient id="glowGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#c9a227" stop-opacity="0.3" />
+      <stop offset="100%" stop-color="#c9a227" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="512" height="512" fill="#0a0a0c" rx="64"/>
+
+  <!-- Subtle glow -->
+  <circle cx="256" cy="256" r="180" fill="url(#glowGrad)" />
+
+  <!-- Wireframe 3D gem structure -->
+  <!-- Outer diamond frame -->
+  <path d="M256 48 L464 256 L256 464 L48 256 Z" fill="none" stroke="url(#wireGrad)" stroke-width="8" />
+
+  <!-- Inner diamond frame -->
+  <path d="M256 128 L384 256 L256 384 L128 256 Z" fill="none" stroke="#c9a227" stroke-width="5" opacity="0.5" />
+
+  <!-- Horizontal line through center -->
+  <path d="M48 256 L464 256" fill="none" stroke="#c9a227" stroke-width="4" opacity="0.5" />
+
+  <!-- Vertical line through center -->
+  <path d="M256 48 L256 464" fill="none" stroke="#c9a227" stroke-width="4" opacity="0.4" />
+
+  <!-- Diagonal lines through center -->
+  <path d="M48 256 L256 48" fill="none" stroke="#fffef5" stroke-width="5" opacity="0.7" />
+  <path d="M256 48 L464 256" fill="none" stroke="#fffef5" stroke-width="5" opacity="0.5" />
+  <path d="M48 256 L256 464" fill="none" stroke="#c9a227" stroke-width="4" opacity="0.4" />
+  <path d="M464 256 L256 464" fill="none" stroke="#8a7520" stroke-width="4" opacity="0.35" />
+
+  <!-- Center point at intersection -->
+  <circle cx="256" cy="256" r="32" fill="none" stroke="#c9a227" stroke-width="5" opacity="0.6" />
+  <circle cx="256" cy="256" r="16" fill="none" stroke="#fffef5" stroke-width="4" opacity="0.7" />
+  <circle cx="256" cy="256" r="8" fill="#fffef5" opacity="0.9" />
+</svg>

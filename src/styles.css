@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+/* Custom color theme matching the original design */
+:root {
+  --color-gold: #c9a227;
+  --color-gold-light: #fffef5;
+  --color-gold-dark: #8a7520;
+  --color-bg: #0a0a0c;
+  --color-bg-subtle: #0c0c0e;
+  --color-border: #18171a;
+  --color-text: #f0ebe0;
+  --color-text-muted: #807a70;
+  --color-text-dim: #5a5550;
+  --color-text-dimmer: #3d3a38;
+}
+
+/* Base styles */
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--color-bg);
+  color: var(--color-text);
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  background-color: var(--color-bg);
+}
+
+/* Tauri window drag region */
+.titlebar {
+  -webkit-app-region: drag;
+}
+
+.titlebar button {
+  -webkit-app-region: no-drag;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--color-bg);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-dimmer);
+}
+
+/* Input accent color */
+input[type="range"]::-webkit-slider-thumb {
+  background: var(--color-gold);
+}
+
+input[type="checkbox"]:checked {
+  accent-color: var(--color-gold);
+}
+
+/* Focus styles */
+*:focus-visible {
+  outline: 1px solid var(--color-gold);
+  outline-offset: 2px;
+}
+
+/* Loading animation */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin {
+  animation: spin 1s linear infinite;
+}
+
+/* Fade in animation */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.3s ease-out;
+}
