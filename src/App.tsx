@@ -256,37 +256,20 @@ function NavTab({
 }
 
 // ============================================================================
-// Shared UI Components - Art Deco Premium Design System
+// Shared UI Components
 // ============================================================================
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mb-12 relative">
-      <div className="flex items-center gap-6">
-        {/* Left art deco ornament */}
-        <div className="flex items-center gap-3">
-          <div className="w-2 h-2 rotate-45 bg-gradient-to-br from-[#c9a227] to-[#8a7520]" />
-          <div className="w-1 h-1 rotate-45 border border-[#c9a227]/50" />
-          <div className="w-16 h-px bg-gradient-to-r from-[#c9a227]/80 to-transparent" />
-        </div>
-        <h2 className="text-[13px] font-light tracking-[0.5em] uppercase text-transparent bg-clip-text bg-gradient-to-r from-[#e8d48a] via-[#c9a227] to-[#e8d48a]">
-          {children}
-        </h2>
-        {/* Right art deco ornament */}
-        <div className="flex-1 flex items-center gap-3">
-          <div className="flex-1 h-px bg-gradient-to-r from-transparent to-[#c9a227]/60" />
-          <div className="w-1 h-1 rotate-45 border border-[#c9a227]/40" />
-          <div className="w-2 h-2 rotate-45 bg-gradient-to-br from-[#8a7520] to-[#c9a227]/50" />
-        </div>
-      </div>
-    </div>
+    <h2 className="mb-8 text-[13px] font-light tracking-[0.4em] uppercase text-[#c9a227]">
+      {children}
+    </h2>
   );
 }
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
   return (
-    <label className="flex items-center gap-2 text-[10px] tracking-[0.3em] uppercase text-[#6a6560] mb-3 font-light">
-      <span className="w-1 h-1 bg-[#c9a227]/50 rotate-45" />
+    <label className="block text-[10px] tracking-[0.2em] uppercase text-[#5a5550] mb-2">
       {children}
     </label>
   );
@@ -308,50 +291,30 @@ function ActionButton({
       onClick={onClick}
       disabled={disabled || loading}
       className={`
-        group relative w-full py-4 text-[11px] tracking-[0.4em] uppercase font-light
-        transition-all duration-500 overflow-hidden
+        w-full py-3 text-[11px] tracking-[0.3em] uppercase
+        transition-all duration-300
         ${disabled || loading
-          ? "border border-[#18171a] text-[#3d3a38] cursor-not-allowed bg-[#0a0a0c]"
-          : "border border-[#c9a227]/40 text-[#c9a227] hover:border-[#c9a227] hover:shadow-[0_0_30px_rgba(201,162,39,0.15)] bg-gradient-to-b from-[#0c0c0e] to-[#0a0a0c]"
+          ? "border border-[#18171a] text-[#3d3a38] cursor-not-allowed"
+          : "border border-[#c9a227]/50 text-[#c9a227] hover:border-[#c9a227] hover:bg-[#c9a227]/10"
         }
       `}
     >
-      {/* Animated shine effect */}
-      <div className="absolute inset-0 bg-gradient-to-r from-transparent via-[#c9a227]/10 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-1000 ease-out" />
-
-      {/* Art deco corner ornaments */}
-      <div className="absolute top-0 left-0 w-3 h-3 border-t border-l border-[#c9a227]/30 group-hover:border-[#c9a227]/60 transition-colors" />
-      <div className="absolute top-0 right-0 w-3 h-3 border-t border-r border-[#c9a227]/20 group-hover:border-[#c9a227]/50 transition-colors" />
-      <div className="absolute bottom-0 left-0 w-3 h-3 border-b border-l border-[#c9a227]/20 group-hover:border-[#c9a227]/50 transition-colors" />
-      <div className="absolute bottom-0 right-0 w-3 h-3 border-b border-r border-[#c9a227]/10 group-hover:border-[#c9a227]/40 transition-colors" />
-
-      <span className="relative">
-        {loading ? (
-          <span className="flex items-center justify-center gap-3">
-            <span className="w-4 h-4 border border-[#c9a227]/30 border-t-[#c9a227] rounded-full animate-spin" />
-            Processing
-          </span>
-        ) : (
-          children
-        )}
-      </span>
+      {loading ? "Processing..." : children}
     </button>
   );
 }
 
-// Premium upload button with art deco styling
+// Simple upload button with original styling
 function UploadButton({
   label,
   filename,
   accept,
   onUpload,
-  preview,
 }: {
   label: string;
   filename?: string;
   accept: "image" | "audio" | "video";
   onUpload: (filePath: string, base64: string, mimeType: string) => void;
-  preview?: string | null;
 }) {
   const filters = {
     image: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "webp", "gif"] }],
@@ -359,107 +322,22 @@ function UploadButton({
     video: [{ name: "Video", extensions: ["mp4", "webm", "mov"] }],
   };
 
-  const icons = {
-    image: (
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1">
-        <rect x="3" y="3" width="18" height="18" rx="2" />
-        <circle cx="8.5" cy="8.5" r="1.5" />
-        <path d="M21 15l-5-5L5 21" />
-      </svg>
-    ),
-    audio: (
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1">
-        <path d="M9 18V5l12-2v13" />
-        <circle cx="6" cy="18" r="3" />
-        <circle cx="18" cy="16" r="3" />
-      </svg>
-    ),
-    video: (
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1">
-        <rect x="2" y="4" width="20" height="16" rx="2" />
-        <path d="M10 9l5 3-5 3V9z" fill="currentColor" />
-      </svg>
-    ),
-  };
-
   return (
     <button
       onClick={() => handleFileUpload(filters[accept], onUpload)}
-      className="group relative w-full border border-dashed border-[#2a2825] hover:border-[#c9a227]/50 bg-gradient-to-b from-[#0c0c0e] to-[#08080a] transition-all duration-500 overflow-hidden"
+      className="w-full py-3 border border-dashed border-[#2a2825] text-[10px] tracking-[0.2em] uppercase text-[#5a5550] hover:border-[#c9a227]/50 hover:text-[#c9a227]"
     >
-      {/* Hover gradient overlay */}
-      <div className="absolute inset-0 bg-gradient-to-b from-[#c9a227]/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-
-      {/* Preview image if available */}
-      {preview && accept === "image" && (
-        <div className="absolute inset-0">
-          <img src={preview} alt="Preview" className="w-full h-full object-cover opacity-30" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0c] via-[#0a0a0c]/80 to-transparent" />
-        </div>
-      )}
-
-      {/* Content */}
-      <div className="relative py-6 flex flex-col items-center gap-3">
-        <div className="w-10 h-10 rounded-full border border-[#2a2825] group-hover:border-[#c9a227]/50 flex items-center justify-center transition-all duration-300 text-[#5a5550] group-hover:text-[#c9a227]">
-          {icons[accept]}
-        </div>
-        <div className="text-center">
-          <p className="text-[10px] tracking-[0.3em] uppercase text-[#5a5550] group-hover:text-[#c9a227] transition-colors duration-300">
-            {filename ? filename.split("/").pop() : label}
-          </p>
-          {!filename && (
-            <p className="text-[8px] tracking-wider text-[#3a3530] mt-1">
-              Click to browse
-            </p>
-          )}
-        </div>
-      </div>
-
-      {/* Art deco corner ornaments */}
-      <div className="absolute top-2 left-2 w-3 h-3 border-t border-l border-[#2a2825] group-hover:border-[#c9a227]/40 transition-colors" />
-      <div className="absolute top-2 right-2 w-3 h-3 border-t border-r border-[#2a2825] group-hover:border-[#c9a227]/30 transition-colors" />
-      <div className="absolute bottom-2 left-2 w-3 h-3 border-b border-l border-[#2a2825] group-hover:border-[#c9a227]/30 transition-colors" />
-      <div className="absolute bottom-2 right-2 w-3 h-3 border-b border-r border-[#2a2825] group-hover:border-[#c9a227]/20 transition-colors" />
+      {filename ? filename.split("/").pop() : label}
     </button>
   );
 }
 
 function ErrorDisplay({ message }: { message: string }) {
   return (
-    <div className="relative border border-red-900/40 bg-gradient-to-b from-red-950/30 to-red-950/10 p-5 overflow-hidden">
-      {/* Corner ornaments */}
-      <div className="absolute top-0 left-0 w-2 h-2 border-t border-l border-red-500/30" />
-      <div className="absolute top-0 right-0 w-2 h-2 border-t border-r border-red-500/20" />
-      <div className="absolute bottom-0 left-0 w-2 h-2 border-b border-l border-red-500/20" />
-      <div className="absolute bottom-0 right-0 w-2 h-2 border-b border-r border-red-500/10" />
-
-      <p className="text-[10px] tracking-[0.2em] uppercase text-red-400/80 flex items-center gap-2">
-        <span className="w-1.5 h-1.5 bg-red-500/60 rotate-45" />
+    <div className="border border-red-900/40 bg-red-950/20 p-4">
+      <p className="text-[10px] tracking-[0.2em] uppercase text-red-400">
         {message}
       </p>
-    </div>
-  );
-}
-
-// Premium panel container with art deco frame
-function PanelCard({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return (
-    <div className={`relative border border-[#1a1918] bg-gradient-to-b from-[#0c0c0e] to-[#0a0a0c] overflow-hidden ${className}`}>
-      {/* Subtle inner glow */}
-      <div className="absolute inset-0 bg-gradient-to-b from-[#c9a227]/[0.02] to-transparent pointer-events-none" />
-
-      {/* Art deco corner frames */}
-      <div className="absolute -top-px -left-px w-6 h-6 border-t-2 border-l-2 border-[#c9a227]/40" />
-      <div className="absolute -top-px -right-px w-6 h-6 border-t-2 border-r-2 border-[#c9a227]/25" />
-      <div className="absolute -bottom-px -left-px w-6 h-6 border-b-2 border-l-2 border-[#c9a227]/15" />
-      <div className="absolute -bottom-px -right-px w-6 h-6 border-b-2 border-r-2 border-[#c9a227]/10" />
-
-      {/* Inner corner accents */}
-      <div className="absolute top-3 left-3 w-1 h-1 bg-[#c9a227]/30 rotate-45" />
-      <div className="absolute top-3 right-3 w-1 h-1 bg-[#c9a227]/20 rotate-45" />
-
-      {/* Content */}
-      <div className="relative p-6">{children}</div>
     </div>
   );
 }
@@ -855,7 +733,6 @@ function ControlNetDrawingSection({
                   const dataUrl = `data:${mimeType};base64,${base64}`;
                   setControlImage(filePath, dataUrl);
                 }}
-                preview={controlPreviewUrl}
               />
             </div>
             {referenceImageUrl && (
@@ -880,14 +757,17 @@ function ControlNetDrawingSection({
             )}
           </div>
 
-          {/* Clear button when control preview exists */}
+          {/* Control Preview */}
           {controlPreviewUrl && (
-            <button
-              onClick={() => setControlImage(null, null)}
-              className="w-full py-2 border border-red-500/30 text-[9px] tracking-[0.15em] uppercase text-red-400 hover:bg-red-500/10 mb-3"
-            >
-              Clear Control Image
-            </button>
+            <div className="relative mb-3">
+              <img src={controlPreviewUrl} alt="Control" className="w-full aspect-square object-cover border border-[#18171a]" />
+              <button
+                onClick={() => setControlImage(null, null)}
+                className="absolute top-2 right-2 w-6 h-6 bg-red-500/80 text-white text-[12px] rounded flex items-center justify-center"
+              >
+                ✕
+              </button>
+            </div>
           )}
         </>
       )}
@@ -1306,7 +1186,6 @@ function VideoPanel() {
                   onUpload={(filePath, base64, mimeType) => {
                     setWan({ imageUrl: filePath, previewUrl: `data:${mimeType};base64,${base64}` });
                   }}
-                  preview={wan.previewUrl}
                 />
               </div>
               {wan.imageUrl && (
@@ -1318,6 +1197,9 @@ function VideoPanel() {
                 </button>
               )}
             </div>
+            {wan.previewUrl && (
+              <img src={wan.previewUrl} alt="Reference" className="mt-2 w-full h-24 object-cover border border-[#18171a]" />
+            )}
           </div>
         )}
 
