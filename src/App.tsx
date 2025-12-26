@@ -5,25 +5,10 @@ import { readFile } from "@tauri-apps/plugin-fs";
 import { useAppStore, VIDEO_MODEL_INFO, type VideoModel, type AudioReactiveMapping, type ReactiveTarget } from "./store";
 
 // ============================================================================
-// Art Deco Design System - Premium Visual Language
+// File Upload Utility
 // ============================================================================
 
-// Geometric art deco pattern component
-function DecoPattern({ className = "" }: { className?: string }) {
-  return (
-    <svg className={`absolute opacity-[0.03] pointer-events-none ${className}`} viewBox="0 0 100 100" preserveAspectRatio="none">
-      <defs>
-        <pattern id="decoGrid" width="20" height="20" patternUnits="userSpaceOnUse">
-          <path d="M10 0 L20 10 L10 20 L0 10 Z" fill="none" stroke="currentColor" strokeWidth="0.3" />
-          <circle cx="10" cy="10" r="1" fill="currentColor" />
-        </pattern>
-      </defs>
-      <rect width="100" height="100" fill="url(#decoGrid)" />
-    </svg>
-  );
-}
-
-// Premium upload button with proper error handling
+// Upload handler with proper error handling
 async function handleFileUpload(
   filters: { name: string; extensions: string[] }[],
   onSuccess: (filePath: string, base64: string, mimeType: string) => void,
@@ -81,68 +66,22 @@ export default function App() {
   const { activeTab, setActiveTab } = useAppStore();
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-[#0a0a0c] via-[#0d0d10] to-[#0a0a0c] text-[#f0ebe0] relative overflow-hidden">
-      {/* Background art deco pattern */}
-      <DecoPattern className="inset-0 w-full h-full text-[#c9a227]" />
-
-      {/* Subtle radial gradient overlay */}
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(201,162,39,0.03)_0%,transparent_50%)] pointer-events-none" />
-
+    <div className="min-h-screen bg-[#0a0a0c] text-[#f0ebe0]">
       {/* Titlebar (for Tauri window dragging) */}
-      <div className="h-8 titlebar bg-transparent flex items-center px-4 relative z-10">
+      <div className="h-8 titlebar bg-transparent flex items-center px-4">
         <div className="flex-1" />
       </div>
 
       {/* Header */}
-      <header className="px-8 pt-6 pb-10 relative z-10">
+      <header className="px-8 pt-6 pb-10">
         <div className="max-w-6xl mx-auto">
-          <div className="flex items-center justify-between">
-            {/* Logo - Art Deco Geometric */}
-            <div className="flex items-center gap-6">
-              <div className="relative w-14 h-14">
-                {/* Glow effect */}
-                <div className="absolute inset-0 bg-gradient-to-br from-[#c9a227]/20 to-transparent blur-2xl rounded-full scale-150" />
-                <svg viewBox="0 0 56 56" className="relative w-full h-full drop-shadow-[0_0_15px_rgba(201,162,39,0.3)]">
-                  <defs>
-                    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#fffef5" />
-                      <stop offset="30%" stopColor="#e8d48a" />
-                      <stop offset="70%" stopColor="#c9a227" />
-                      <stop offset="100%" stopColor="#8a7520" />
-                    </linearGradient>
-                    <linearGradient id="innerGrad" x1="0%" y1="100%" x2="100%" y2="0%">
-                      <stop offset="0%" stopColor="#c9a227" stopOpacity="0.8" />
-                      <stop offset="100%" stopColor="#fffef5" stopOpacity="0.4" />
-                    </linearGradient>
-                  </defs>
-                  {/* Outer diamond */}
-                  <path d="M28 4 L52 28 L28 52 L4 28 Z" fill="none" stroke="url(#goldGrad)" strokeWidth="1.5" />
-                  {/* Inner diamond */}
-                  <path d="M28 12 L44 28 L28 44 L12 28 Z" fill="none" stroke="url(#innerGrad)" strokeWidth="0.75" />
-                  {/* Cross lines */}
-                  <path d="M4 28 L52 28 M28 4 L28 52" fill="none" stroke="#c9a227" strokeWidth="0.5" opacity="0.4" />
-                  {/* Diagonal accents */}
-                  <path d="M12 12 L20 20 M44 12 L36 20 M12 44 L20 36 M44 44 L36 36" fill="none" stroke="#c9a227" strokeWidth="0.5" opacity="0.3" />
-                  {/* Center circles */}
-                  <circle cx="28" cy="28" r="6" fill="none" stroke="#c9a227" strokeWidth="0.5" opacity="0.5" />
-                  <circle cx="28" cy="28" r="3" fill="none" stroke="#fffef5" strokeWidth="0.75" opacity="0.8" />
-                  <circle cx="28" cy="28" r="1.5" fill="#fffef5" />
-                  {/* Corner diamonds */}
-                  <path d="M28 6 L30 8 L28 10 L26 8 Z" fill="#c9a227" opacity="0.6" />
-                  <path d="M28 46 L30 48 L28 50 L26 48 Z" fill="#c9a227" opacity="0.4" />
-                  <path d="M6 28 L8 30 L10 28 L8 26 Z" fill="#c9a227" opacity="0.5" />
-                  <path d="M46 28 L48 30 L50 28 L48 26 Z" fill="#c9a227" opacity="0.3" />
-                </svg>
-              </div>
-              <div>
-                <h1 className="text-[22px] font-extralight tracking-[0.5em] uppercase text-[#f0ebe0]">
-                  Silmaril
-                </h1>
-                <p className="text-[9px] tracking-[0.4em] uppercase text-[#4a4540] mt-1">
-                  Creative Video Labs
-                </p>
-              </div>
-            </div>
+          <div className="flex items-center gap-4">
+            <h1 className="text-[20px] font-light tracking-[0.4em] uppercase text-[#c9a227]">
+              Silmaril
+            </h1>
+            <span className="text-[9px] tracking-[0.3em] uppercase text-[#5a5550]">
+              Creative Video Labs
+            </span>
           </div>
         </div>
       </header>
@@ -316,19 +255,39 @@ function UploadButton({
   accept: "image" | "audio" | "video";
   onUpload: (filePath: string, base64: string, mimeType: string) => void;
 }) {
+  const [error, setError] = useState<string | null>(null);
+
   const filters = {
     image: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "webp", "gif"] }],
     audio: [{ name: "Audio", extensions: ["mp3", "wav", "m4a", "flac", "ogg"] }],
     video: [{ name: "Video", extensions: ["mp4", "webm", "mov"] }],
   };
 
+  const handleClick = async () => {
+    setError(null);
+    try {
+      await handleFileUpload(
+        filters[accept],
+        onUpload,
+        (err) => setError(err)
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed");
+    }
+  };
+
   return (
-    <button
-      onClick={() => handleFileUpload(filters[accept], onUpload)}
-      className="w-full py-3 border border-dashed border-[#2a2825] text-[10px] tracking-[0.2em] uppercase text-[#5a5550] hover:border-[#c9a227]/50 hover:text-[#c9a227]"
-    >
-      {filename ? filename.split("/").pop() : label}
-    </button>
+    <div>
+      <button
+        onClick={handleClick}
+        className="w-full py-3 border border-dashed border-[#2a2825] text-[10px] tracking-[0.2em] uppercase text-[#5a5550] hover:border-[#c9a227]/50 hover:text-[#c9a227]"
+      >
+        {filename ? filename.split("/").pop() : label}
+      </button>
+      {error && (
+        <p className="mt-1 text-[9px] text-red-400">{error}</p>
+      )}
+    </div>
   );
 }
 
