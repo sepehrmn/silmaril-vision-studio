@@ -5,6 +5,75 @@ import { readFile } from "@tauri-apps/plugin-fs";
 import { useAppStore, VIDEO_MODEL_INFO, type VideoModel, type AudioReactiveMapping, type ReactiveTarget } from "./store";
 
 // ============================================================================
+// Art Deco Design System - Premium Visual Language
+// ============================================================================
+
+// Geometric art deco pattern component
+function DecoPattern({ className = "" }: { className?: string }) {
+  return (
+    <svg className={`absolute opacity-[0.03] pointer-events-none ${className}`} viewBox="0 0 100 100" preserveAspectRatio="none">
+      <defs>
+        <pattern id="decoGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+          <path d="M10 0 L20 10 L10 20 L0 10 Z" fill="none" stroke="currentColor" strokeWidth="0.3" />
+          <circle cx="10" cy="10" r="1" fill="currentColor" />
+        </pattern>
+      </defs>
+      <rect width="100" height="100" fill="url(#decoGrid)" />
+    </svg>
+  );
+}
+
+// Premium upload button with proper error handling
+async function handleFileUpload(
+  filters: { name: string; extensions: string[] }[],
+  onSuccess: (filePath: string, base64: string, mimeType: string) => void,
+  onError?: (error: string) => void
+) {
+  try {
+    const selected = await open({
+      multiple: false,
+      filters,
+    });
+
+    if (!selected) return;
+
+    const filePath = typeof selected === "string" ? selected : String(selected);
+    const fileData = await readFile(filePath);
+
+    // Convert to base64
+    const bytes = new Uint8Array(fileData);
+    let binary = "";
+    for (let i = 0; i < bytes.byteLength; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    const base64 = btoa(binary);
+
+    // Determine MIME type
+    const ext = filePath.split(".").pop()?.toLowerCase() || "";
+    const mimeTypes: Record<string, string> = {
+      png: "image/png",
+      jpg: "image/jpeg",
+      jpeg: "image/jpeg",
+      webp: "image/webp",
+      gif: "image/gif",
+      mp3: "audio/mpeg",
+      wav: "audio/wav",
+      m4a: "audio/mp4",
+      flac: "audio/flac",
+      ogg: "audio/ogg",
+      mp4: "video/mp4",
+      webm: "video/webm",
+    };
+    const mimeType = mimeTypes[ext] || "application/octet-stream";
+
+    onSuccess(filePath, base64, mimeType);
+  } catch (err) {
+    console.error("Upload error:", err);
+    onError?.(err instanceof Error ? err.message : "Upload failed");
+  }
+}
+
+// ============================================================================
 // Main App Component
 // ============================================================================
 
@@ -12,39 +81,57 @@ export default function App() {
   const { activeTab, setActiveTab } = useAppStore();
 
   return (
-    <div className="min-h-screen bg-[#0a0a0c] text-[#f0ebe0]">
+    <div className="min-h-screen bg-gradient-to-b from-[#0a0a0c] via-[#0d0d10] to-[#0a0a0c] text-[#f0ebe0] relative overflow-hidden">
+      {/* Background art deco pattern */}
+      <DecoPattern className="inset-0 w-full h-full text-[#c9a227]" />
+
+      {/* Subtle radial gradient overlay */}
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(201,162,39,0.03)_0%,transparent_50%)] pointer-events-none" />
+
       {/* Titlebar (for Tauri window dragging) */}
-      <div className="h-8 titlebar bg-[#0a0a0c] flex items-center px-4">
+      <div className="h-8 titlebar bg-transparent flex items-center px-4 relative z-10">
         <div className="flex-1" />
       </div>
 
       {/* Header */}
-      <header className="px-8 pt-6 pb-10">
+      <header className="px-8 pt-6 pb-10 relative z-10">
         <div className="max-w-6xl mx-auto">
           <div className="flex items-center justify-between">
-            {/* Logo */}
+            {/* Logo - Art Deco Geometric */}
             <div className="flex items-center gap-6">
-              <div className="relative w-12 h-12">
-                <div className="absolute inset-0 bg-[#c9a227]/15 blur-xl rounded-full scale-125" />
-                <svg viewBox="0 0 48 48" className="relative w-full h-full">
+              <div className="relative w-14 h-14">
+                {/* Glow effect */}
+                <div className="absolute inset-0 bg-gradient-to-br from-[#c9a227]/20 to-transparent blur-2xl rounded-full scale-150" />
+                <svg viewBox="0 0 56 56" className="relative w-full h-full drop-shadow-[0_0_15px_rgba(201,162,39,0.3)]">
                   <defs>
-                    <linearGradient id="wireGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#fffef5" stopOpacity="0.9" />
-                      <stop offset="50%" stopColor="#c9a227" stopOpacity="0.7" />
-                      <stop offset="100%" stopColor="#8a7520" stopOpacity="0.4" />
+                    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#fffef5" />
+                      <stop offset="30%" stopColor="#e8d48a" />
+                      <stop offset="70%" stopColor="#c9a227" />
+                      <stop offset="100%" stopColor="#8a7520" />
+                    </linearGradient>
+                    <linearGradient id="innerGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                      <stop offset="0%" stopColor="#c9a227" stopOpacity="0.8" />
+                      <stop offset="100%" stopColor="#fffef5" stopOpacity="0.4" />
                     </linearGradient>
                   </defs>
-                  <path d="M24 4 L44 24 L24 44 L4 24 Z" fill="none" stroke="url(#wireGrad)" strokeWidth="0.75" />
-                  <path d="M24 12 L36 24 L24 36 L12 24 Z" fill="none" stroke="#c9a227" strokeWidth="0.5" opacity="0.5" />
-                  <path d="M4 24 L44 24" fill="none" stroke="#c9a227" strokeWidth="0.4" opacity="0.5" />
-                  <path d="M24 4 L24 44" fill="none" stroke="#c9a227" strokeWidth="0.4" opacity="0.4" />
-                  <path d="M4 24 L24 4" fill="none" stroke="#fffef5" strokeWidth="0.5" opacity="0.7" />
-                  <path d="M24 4 L44 24" fill="none" stroke="#fffef5" strokeWidth="0.5" opacity="0.5" />
-                  <path d="M4 24 L24 44" fill="none" stroke="#c9a227" strokeWidth="0.4" opacity="0.4" />
-                  <path d="M44 24 L24 44" fill="none" stroke="#8a7520" strokeWidth="0.4" opacity="0.35" />
-                  <circle cx="24" cy="24" r="3" fill="none" stroke="#c9a227" strokeWidth="0.5" opacity="0.6" />
-                  <circle cx="24" cy="24" r="1.5" fill="none" stroke="#fffef5" strokeWidth="0.4" opacity="0.7" />
-                  <circle cx="24" cy="24" r="0.75" fill="#fffef5" opacity="0.9" />
+                  {/* Outer diamond */}
+                  <path d="M28 4 L52 28 L28 52 L4 28 Z" fill="none" stroke="url(#goldGrad)" strokeWidth="1.5" />
+                  {/* Inner diamond */}
+                  <path d="M28 12 L44 28 L28 44 L12 28 Z" fill="none" stroke="url(#innerGrad)" strokeWidth="0.75" />
+                  {/* Cross lines */}
+                  <path d="M4 28 L52 28 M28 4 L28 52" fill="none" stroke="#c9a227" strokeWidth="0.5" opacity="0.4" />
+                  {/* Diagonal accents */}
+                  <path d="M12 12 L20 20 M44 12 L36 20 M12 44 L20 36 M44 44 L36 36" fill="none" stroke="#c9a227" strokeWidth="0.5" opacity="0.3" />
+                  {/* Center circles */}
+                  <circle cx="28" cy="28" r="6" fill="none" stroke="#c9a227" strokeWidth="0.5" opacity="0.5" />
+                  <circle cx="28" cy="28" r="3" fill="none" stroke="#fffef5" strokeWidth="0.75" opacity="0.8" />
+                  <circle cx="28" cy="28" r="1.5" fill="#fffef5" />
+                  {/* Corner diamonds */}
+                  <path d="M28 6 L30 8 L28 10 L26 8 Z" fill="#c9a227" opacity="0.6" />
+                  <path d="M28 46 L30 48 L28 50 L26 48 Z" fill="#c9a227" opacity="0.4" />
+                  <path d="M6 28 L8 30 L10 28 L8 26 Z" fill="#c9a227" opacity="0.5" />
+                  <path d="M46 28 L48 30 L50 28 L48 26 Z" fill="#c9a227" opacity="0.3" />
                 </svg>
               </div>
               <div>
@@ -169,16 +256,28 @@ function NavTab({
 }
 
 // ============================================================================
-// Shared UI Components
+// Shared UI Components - Art Deco Premium Design System
 // ============================================================================
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mb-10">
-      <div className="relative inline-block py-1 overflow-hidden">
-        <h2 className="relative text-[13px] font-light tracking-[0.4em] uppercase text-[#c9a227]">
+    <div className="mb-12 relative">
+      <div className="flex items-center gap-6">
+        {/* Left art deco ornament */}
+        <div className="flex items-center gap-3">
+          <div className="w-2 h-2 rotate-45 bg-gradient-to-br from-[#c9a227] to-[#8a7520]" />
+          <div className="w-1 h-1 rotate-45 border border-[#c9a227]/50" />
+          <div className="w-16 h-px bg-gradient-to-r from-[#c9a227]/80 to-transparent" />
+        </div>
+        <h2 className="text-[13px] font-light tracking-[0.5em] uppercase text-transparent bg-clip-text bg-gradient-to-r from-[#e8d48a] via-[#c9a227] to-[#e8d48a]">
           {children}
         </h2>
+        {/* Right art deco ornament */}
+        <div className="flex-1 flex items-center gap-3">
+          <div className="flex-1 h-px bg-gradient-to-r from-transparent to-[#c9a227]/60" />
+          <div className="w-1 h-1 rotate-45 border border-[#c9a227]/40" />
+          <div className="w-2 h-2 rotate-45 bg-gradient-to-br from-[#8a7520] to-[#c9a227]/50" />
+        </div>
       </div>
     </div>
   );
@@ -186,7 +285,8 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
   return (
-    <label className="block text-[10px] tracking-[0.25em] uppercase text-[#5a5550] mb-3">
+    <label className="flex items-center gap-2 text-[10px] tracking-[0.3em] uppercase text-[#6a6560] mb-3 font-light">
+      <span className="w-1 h-1 bg-[#c9a227]/50 rotate-45" />
       {children}
     </label>
   );
@@ -208,30 +308,158 @@ function ActionButton({
       onClick={onClick}
       disabled={disabled || loading}
       className={`
-        w-full py-4 border text-[11px] tracking-[0.3em] uppercase font-light
-        transition-all duration-300
+        group relative w-full py-4 text-[11px] tracking-[0.4em] uppercase font-light
+        transition-all duration-500 overflow-hidden
         ${disabled || loading
-          ? "border-[#18171a] text-[#3d3a38] cursor-not-allowed"
-          : "border-[#c9a227]/30 text-[#c9a227] hover:border-[#c9a227]/60 hover:bg-[#c9a227]/5"
+          ? "border border-[#18171a] text-[#3d3a38] cursor-not-allowed bg-[#0a0a0c]"
+          : "border border-[#c9a227]/40 text-[#c9a227] hover:border-[#c9a227] hover:shadow-[0_0_30px_rgba(201,162,39,0.15)] bg-gradient-to-b from-[#0c0c0e] to-[#0a0a0c]"
         }
       `}
     >
-      {loading ? (
-        <span className="flex items-center justify-center gap-3">
-          <span className="w-4 h-4 border border-[#c9a227]/30 border-t-[#c9a227] rounded-full animate-spin" />
-          Processing
-        </span>
-      ) : (
-        children
+      {/* Animated shine effect */}
+      <div className="absolute inset-0 bg-gradient-to-r from-transparent via-[#c9a227]/10 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-1000 ease-out" />
+
+      {/* Art deco corner ornaments */}
+      <div className="absolute top-0 left-0 w-3 h-3 border-t border-l border-[#c9a227]/30 group-hover:border-[#c9a227]/60 transition-colors" />
+      <div className="absolute top-0 right-0 w-3 h-3 border-t border-r border-[#c9a227]/20 group-hover:border-[#c9a227]/50 transition-colors" />
+      <div className="absolute bottom-0 left-0 w-3 h-3 border-b border-l border-[#c9a227]/20 group-hover:border-[#c9a227]/50 transition-colors" />
+      <div className="absolute bottom-0 right-0 w-3 h-3 border-b border-r border-[#c9a227]/10 group-hover:border-[#c9a227]/40 transition-colors" />
+
+      <span className="relative">
+        {loading ? (
+          <span className="flex items-center justify-center gap-3">
+            <span className="w-4 h-4 border border-[#c9a227]/30 border-t-[#c9a227] rounded-full animate-spin" />
+            Processing
+          </span>
+        ) : (
+          children
+        )}
+      </span>
+    </button>
+  );
+}
+
+// Premium upload button with art deco styling
+function UploadButton({
+  label,
+  filename,
+  accept,
+  onUpload,
+  preview,
+}: {
+  label: string;
+  filename?: string;
+  accept: "image" | "audio" | "video";
+  onUpload: (filePath: string, base64: string, mimeType: string) => void;
+  preview?: string | null;
+}) {
+  const filters = {
+    image: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "webp", "gif"] }],
+    audio: [{ name: "Audio", extensions: ["mp3", "wav", "m4a", "flac", "ogg"] }],
+    video: [{ name: "Video", extensions: ["mp4", "webm", "mov"] }],
+  };
+
+  const icons = {
+    image: (
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1">
+        <rect x="3" y="3" width="18" height="18" rx="2" />
+        <circle cx="8.5" cy="8.5" r="1.5" />
+        <path d="M21 15l-5-5L5 21" />
+      </svg>
+    ),
+    audio: (
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1">
+        <path d="M9 18V5l12-2v13" />
+        <circle cx="6" cy="18" r="3" />
+        <circle cx="18" cy="16" r="3" />
+      </svg>
+    ),
+    video: (
+      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1">
+        <rect x="2" y="4" width="20" height="16" rx="2" />
+        <path d="M10 9l5 3-5 3V9z" fill="currentColor" />
+      </svg>
+    ),
+  };
+
+  return (
+    <button
+      onClick={() => handleFileUpload(filters[accept], onUpload)}
+      className="group relative w-full border border-dashed border-[#2a2825] hover:border-[#c9a227]/50 bg-gradient-to-b from-[#0c0c0e] to-[#08080a] transition-all duration-500 overflow-hidden"
+    >
+      {/* Hover gradient overlay */}
+      <div className="absolute inset-0 bg-gradient-to-b from-[#c9a227]/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
+
+      {/* Preview image if available */}
+      {preview && accept === "image" && (
+        <div className="absolute inset-0">
+          <img src={preview} alt="Preview" className="w-full h-full object-cover opacity-30" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0c] via-[#0a0a0c]/80 to-transparent" />
+        </div>
       )}
+
+      {/* Content */}
+      <div className="relative py-6 flex flex-col items-center gap-3">
+        <div className="w-10 h-10 rounded-full border border-[#2a2825] group-hover:border-[#c9a227]/50 flex items-center justify-center transition-all duration-300 text-[#5a5550] group-hover:text-[#c9a227]">
+          {icons[accept]}
+        </div>
+        <div className="text-center">
+          <p className="text-[10px] tracking-[0.3em] uppercase text-[#5a5550] group-hover:text-[#c9a227] transition-colors duration-300">
+            {filename ? filename.split("/").pop() : label}
+          </p>
+          {!filename && (
+            <p className="text-[8px] tracking-wider text-[#3a3530] mt-1">
+              Click to browse
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Art deco corner ornaments */}
+      <div className="absolute top-2 left-2 w-3 h-3 border-t border-l border-[#2a2825] group-hover:border-[#c9a227]/40 transition-colors" />
+      <div className="absolute top-2 right-2 w-3 h-3 border-t border-r border-[#2a2825] group-hover:border-[#c9a227]/30 transition-colors" />
+      <div className="absolute bottom-2 left-2 w-3 h-3 border-b border-l border-[#2a2825] group-hover:border-[#c9a227]/30 transition-colors" />
+      <div className="absolute bottom-2 right-2 w-3 h-3 border-b border-r border-[#2a2825] group-hover:border-[#c9a227]/20 transition-colors" />
     </button>
   );
 }
 
 function ErrorDisplay({ message }: { message: string }) {
   return (
-    <div className="border border-red-900/30 bg-red-950/20 p-4">
-      <p className="text-[10px] tracking-[0.15em] uppercase text-red-400/70">{message}</p>
+    <div className="relative border border-red-900/40 bg-gradient-to-b from-red-950/30 to-red-950/10 p-5 overflow-hidden">
+      {/* Corner ornaments */}
+      <div className="absolute top-0 left-0 w-2 h-2 border-t border-l border-red-500/30" />
+      <div className="absolute top-0 right-0 w-2 h-2 border-t border-r border-red-500/20" />
+      <div className="absolute bottom-0 left-0 w-2 h-2 border-b border-l border-red-500/20" />
+      <div className="absolute bottom-0 right-0 w-2 h-2 border-b border-r border-red-500/10" />
+
+      <p className="text-[10px] tracking-[0.2em] uppercase text-red-400/80 flex items-center gap-2">
+        <span className="w-1.5 h-1.5 bg-red-500/60 rotate-45" />
+        {message}
+      </p>
+    </div>
+  );
+}
+
+// Premium panel container with art deco frame
+function PanelCard({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return (
+    <div className={`relative border border-[#1a1918] bg-gradient-to-b from-[#0c0c0e] to-[#0a0a0c] overflow-hidden ${className}`}>
+      {/* Subtle inner glow */}
+      <div className="absolute inset-0 bg-gradient-to-b from-[#c9a227]/[0.02] to-transparent pointer-events-none" />
+
+      {/* Art deco corner frames */}
+      <div className="absolute -top-px -left-px w-6 h-6 border-t-2 border-l-2 border-[#c9a227]/40" />
+      <div className="absolute -top-px -right-px w-6 h-6 border-t-2 border-r-2 border-[#c9a227]/25" />
+      <div className="absolute -bottom-px -left-px w-6 h-6 border-b-2 border-l-2 border-[#c9a227]/15" />
+      <div className="absolute -bottom-px -right-px w-6 h-6 border-b-2 border-r-2 border-[#c9a227]/10" />
+
+      {/* Inner corner accents */}
+      <div className="absolute top-3 left-3 w-1 h-1 bg-[#c9a227]/30 rotate-45" />
+      <div className="absolute top-3 right-3 w-1 h-1 bg-[#c9a227]/20 rotate-45" />
+
+      {/* Content */}
+      <div className="relative p-6">{children}</div>
     </div>
   );
 }
@@ -619,21 +847,17 @@ function ControlNetDrawingSection({
         <>
           {/* Upload Mode */}
           <div className="flex gap-2 mb-3">
-            <button
-              onClick={async () => {
-                const selected = await open({
-                  multiple: false,
-                  filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "webp"] }],
-                });
-                if (selected) {
-                  const filePath = typeof selected === "string" ? selected : selected;
-                  setControlImage(filePath, `file://${filePath}`);
-                }
-              }}
-              className="flex-1 py-2 border border-dashed border-[#2a2825] text-[9px] tracking-[0.15em] uppercase text-[#5a5550] hover:border-blue-400/50 hover:text-blue-400"
-            >
-              Upload Control Image
-            </button>
+            <div className="flex-1">
+              <UploadButton
+                label="Upload Control Image"
+                accept="image"
+                onUpload={(filePath, base64, mimeType) => {
+                  const dataUrl = `data:${mimeType};base64,${base64}`;
+                  setControlImage(filePath, dataUrl);
+                }}
+                preview={controlPreviewUrl}
+              />
+            </div>
             {referenceImageUrl && (
               <button
                 onClick={async () => {
@@ -649,24 +873,21 @@ function ControlNetDrawingSection({
                     console.error("Control extraction error:", err);
                   }
                 }}
-                className="flex-1 py-2 border border-blue-500/30 text-[9px] tracking-[0.15em] uppercase text-blue-400 hover:bg-blue-500/10"
+                className="px-4 py-2 border border-blue-500/30 text-[9px] tracking-[0.15em] uppercase text-blue-400 hover:bg-blue-500/10 whitespace-nowrap"
               >
-                Extract from Image
+                Extract
               </button>
             )}
           </div>
 
-          {/* Control Preview */}
+          {/* Clear button when control preview exists */}
           {controlPreviewUrl && (
-            <div className="relative mb-3">
-              <img src={controlPreviewUrl} alt="Control" className="w-full aspect-square object-cover border border-blue-500/30" />
-              <button
-                onClick={() => setControlImage(null, null)}
-                className="absolute top-2 right-2 w-6 h-6 bg-red-500/80 text-white text-[12px] rounded flex items-center justify-center"
-              >
-                ✕
-              </button>
-            </div>
+            <button
+              onClick={() => setControlImage(null, null)}
+              className="w-full py-2 border border-red-500/30 text-[9px] tracking-[0.15em] uppercase text-red-400 hover:bg-red-500/10 mb-3"
+            >
+              Clear Control Image
+            </button>
           )}
         </>
       )}
@@ -867,34 +1088,6 @@ function VideoPanel() {
   const audioRef = useRef<HTMLAudioElement>(null);
 
   const modelInfo = VIDEO_MODEL_INFO[wan.model];
-
-  // Handle audio file upload
-  const handleAudioUpload = async () => {
-    try {
-      const selected = await open({
-        multiple: false,
-        filters: [{ name: "Audio", extensions: ["mp3", "wav", "m4a", "flac", "ogg"] }],
-      });
-      if (selected) {
-        const filePath = typeof selected === "string" ? selected : selected;
-        const fileData = await readFile(filePath);
-        const base64 = btoa(String.fromCharCode(...new Uint8Array(fileData)));
-        const ext = filePath.split(".").pop() || "mp3";
-        const mimeType = ext === "wav" ? "audio/wav" : ext === "m4a" ? "audio/mp4" : `audio/${ext}`;
-
-        setWan({
-          audioReactivity: {
-            ...wan.audioReactivity,
-            enabled: true,
-            audioBase64: `data:${mimeType};base64,${base64}`,
-            audioFilename: filePath.split("/").pop() || "audio",
-          },
-        });
-      }
-    } catch (err) {
-      console.error("Audio upload error:", err);
-    }
-  };
 
   // Analyze audio with SAM Audio, HPSS, chromagram
   const handleAnalyzeAudio = async () => {
@@ -1105,21 +1298,17 @@ function VideoPanel() {
           <div>
             <FieldLabel>Reference Image (Optional)</FieldLabel>
             <div className="flex gap-3">
-              <button
-                onClick={async () => {
-                  const selected = await open({
-                    multiple: false,
-                    filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "webp"] }],
-                  });
-                  if (selected) {
-                    const filePath = typeof selected === "string" ? selected : selected;
-                    setWan({ imageUrl: filePath, previewUrl: `file://${filePath}` });
-                  }
-                }}
-                className="flex-1 py-3 border border-dashed border-[#2a2825] text-[10px] tracking-[0.2em] uppercase text-[#5a5550] hover:border-[#c9a227]/50 hover:text-[#c9a227]"
-              >
-                {wan.imageUrl ? wan.imageUrl.split("/").pop() : "Upload Image for I2V"}
-              </button>
+              <div className="flex-1">
+                <UploadButton
+                  label="Upload Image for I2V"
+                  filename={wan.imageUrl}
+                  accept="image"
+                  onUpload={(filePath, base64, mimeType) => {
+                    setWan({ imageUrl: filePath, previewUrl: `data:${mimeType};base64,${base64}` });
+                  }}
+                  preview={wan.previewUrl}
+                />
+              </div>
               {wan.imageUrl && (
                 <button
                   onClick={() => setWan({ imageUrl: "", previewUrl: null })}
@@ -1129,9 +1318,6 @@ function VideoPanel() {
                 </button>
               )}
             </div>
-            {wan.previewUrl && (
-              <img src={wan.previewUrl} alt="Reference" className="mt-2 w-full h-24 object-cover border border-[#18171a]" />
-            )}
           </div>
         )}
 
@@ -1250,12 +1436,21 @@ function VideoPanel() {
           {wan.audioReactivity.enabled && (
             <div className="space-y-4">
               {/* Audio Upload */}
-              <button
-                onClick={handleAudioUpload}
-                className="w-full py-3 border border-dashed border-[#2a2825] text-[10px] tracking-[0.2em] uppercase text-[#5a5550] hover:border-[#c9a227]/50 hover:text-[#c9a227]"
-              >
-                {wan.audioReactivity.audioFilename || "Upload Audio File"}
-              </button>
+              <UploadButton
+                label="Upload Audio File"
+                filename={wan.audioReactivity.audioFilename || undefined}
+                accept="audio"
+                onUpload={(filePath, base64, mimeType) => {
+                  setWan({
+                    audioReactivity: {
+                      ...wan.audioReactivity,
+                      enabled: true,
+                      audioBase64: `data:${mimeType};base64,${base64}`,
+                      audioFilename: filePath.split("/").pop() || "audio",
+                    },
+                  });
+                }}
+              />
 
               {wan.audioReactivity.audioBase64 && (
                 <>
@@ -1523,31 +1718,6 @@ function SpectrumPanel() {
     },
   };
 
-  // Handle audio upload
-  const handleAudioUpload = async () => {
-    try {
-      const selected = await open({
-        multiple: false,
-        filters: [{ name: "Audio", extensions: ["mp3", "wav", "m4a", "flac", "ogg"] }],
-      });
-      if (selected) {
-        const filePath = typeof selected === "string" ? selected : selected;
-        const fileData = await readFile(filePath);
-        const base64 = btoa(String.fromCharCode(...new Uint8Array(fileData)));
-        const ext = filePath.split(".").pop() || "mp3";
-        const mimeType = ext === "wav" ? "audio/wav" : ext === "m4a" ? "audio/mp4" : `audio/${ext}`;
-
-        setSpectrogram({
-          audioBase64: `data:${mimeType};base64,${base64}`,
-          audioFilename: filePath.split("/").pop() || "audio",
-          audioUrl: `data:${mimeType};base64,${base64}`,
-        });
-      }
-    } catch (err) {
-      console.error("Audio upload error:", err);
-    }
-  };
-
   // Initialize Web Audio API
   const initAudio = async () => {
     if (!audioRef.current || audioContextRef.current) return;
@@ -1718,12 +1888,19 @@ function SpectrumPanel() {
         <div className="space-y-6">
           <div>
             <FieldLabel>Audio File</FieldLabel>
-            <button
-              onClick={handleAudioUpload}
-              className="w-full py-3 border border-dashed border-[#2a2825] text-[10px] tracking-[0.2em] uppercase text-[#5a5550] hover:border-[#c9a227]/50 hover:text-[#c9a227]"
-            >
-              {spectrogram.audioFilename || "Upload Audio File"}
-            </button>
+            <UploadButton
+              label="Upload Audio File"
+              filename={spectrogram.audioFilename || undefined}
+              accept="audio"
+              onUpload={(filePath, base64, mimeType) => {
+                const dataUrl = `data:${mimeType};base64,${base64}`;
+                setSpectrogram({
+                  audioBase64: dataUrl,
+                  audioFilename: filePath.split("/").pop() || "audio",
+                  audioUrl: dataUrl,
+                });
+              }}
+            />
           </div>
 
           {spectrogram.audioBase64 && (
@@ -1876,30 +2053,6 @@ function DynamicsPanel() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
-
-  // Handle audio file upload
-  const handleAudioUpload = async () => {
-    try {
-      const selected = await open({
-        multiple: false,
-        filters: [{ name: "Audio", extensions: ["mp3", "wav", "m4a", "flac", "ogg"] }],
-      });
-      if (selected) {
-        const filePath = typeof selected === "string" ? selected : selected;
-        const fileData = await readFile(filePath);
-        const base64 = btoa(String.fromCharCode(...new Uint8Array(fileData)));
-        const ext = filePath.split(".").pop() || "mp3";
-        const mimeType = ext === "wav" ? "audio/wav" : ext === "m4a" ? "audio/mp4" : `audio/${ext}`;
-
-        setEnvelope({
-          audioBase64: `data:${mimeType};base64,${base64}`,
-          audioFilename: filePath.split("/").pop() || "audio",
-        });
-      }
-    } catch (err) {
-      console.error("Audio upload error:", err);
-    }
-  };
 
   // Analyze audio to extract envelope data
   const handleAnalyze = async () => {
@@ -2133,12 +2286,17 @@ function DynamicsPanel() {
           {/* Audio Upload */}
           <div>
             <FieldLabel>Audio File</FieldLabel>
-            <button
-              onClick={handleAudioUpload}
-              className="w-full py-3 border border-dashed border-[#2a2825] text-[10px] tracking-[0.2em] uppercase text-[#5a5550] hover:border-[#c9a227]/50 hover:text-[#c9a227]"
-            >
-              {envelope.audioFilename || "Upload Audio File"}
-            </button>
+            <UploadButton
+              label="Upload Audio File"
+              filename={envelope.audioFilename || undefined}
+              accept="audio"
+              onUpload={(filePath, base64, mimeType) => {
+                setEnvelope({
+                  audioBase64: `data:${mimeType};base64,${base64}`,
+                  audioFilename: filePath.split("/").pop() || "audio",
+                });
+              }}
+            />
           </div>
 
           {envelope.audioBase64 && (
