@@ -75,13 +75,30 @@ export default function App() {
       {/* Header */}
       <header className="px-8 pt-6 pb-10">
         <div className="max-w-6xl mx-auto">
-          <div className="flex items-center gap-4">
-            <h1 className="text-[20px] font-light tracking-[0.4em] uppercase text-[#c9a227]">
-              Silmaril
-            </h1>
-            <span className="text-[9px] tracking-[0.3em] uppercase text-[#5a5550]">
-              Creative Video Labs
-            </span>
+          <div className="flex items-center gap-6">
+            {/* Logo */}
+            <svg viewBox="0 0 56 56" className="w-12 h-12">
+              <defs>
+                <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#fffef5" />
+                  <stop offset="30%" stopColor="#e8d48a" />
+                  <stop offset="70%" stopColor="#c9a227" />
+                  <stop offset="100%" stopColor="#8a7520" />
+                </linearGradient>
+              </defs>
+              <path d="M28 4 L52 28 L28 52 L4 28 Z" fill="none" stroke="url(#goldGrad)" strokeWidth="1.5" />
+              <path d="M28 12 L44 28 L28 44 L12 28 Z" fill="none" stroke="#c9a227" strokeWidth="0.75" opacity="0.6" />
+              <circle cx="28" cy="28" r="3" fill="none" stroke="#c9a227" strokeWidth="0.75" />
+              <circle cx="28" cy="28" r="1.5" fill="#c9a227" />
+            </svg>
+            <div>
+              <h1 className="text-[22px] font-extralight tracking-[0.5em] uppercase text-[#f0ebe0]">
+                Silmaril
+              </h1>
+              <p className="text-[9px] tracking-[0.4em] uppercase text-[#5a5550] mt-1">
+                Creative Video Labs
+              </p>
+            </div>
           </div>
         </div>
       </header>
