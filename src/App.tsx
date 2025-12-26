@@ -1476,10 +1476,392 @@ function WanPanel() {
 // ============================================================================
 
 function SpectrogramPanel() {
+  const { spectrogram, setSpectrogram } = useAppStore();
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const animationRef = useRef<number | null>(null);
+
+  // Color schemes
+  const colorSchemes: Record<string, (value: number) => string> = {
+    viridis: (v) => {
+      const r = Math.floor(68 + v * 187);
+      const g = Math.floor(1 + v * 180);
+      const b = Math.floor(84 + v * (-84 + 150 * (1 - v)));
+      return `rgb(${r},${g},${b})`;
+    },
+    magma: (v) => {
+      const r = Math.floor(v * 255);
+      const g = Math.floor(v * v * 150);
+      const b = Math.floor(100 + v * 155);
+      return `rgb(${r},${g},${b})`;
+    },
+    inferno: (v) => {
+      const r = Math.floor(v * 255);
+      const g = Math.floor(v * v * 200);
+      const b = Math.floor(50 + v * 100);
+      return `rgb(${r},${g},${b})`;
+    },
+    plasma: (v) => {
+      const r = Math.floor(13 + v * 230);
+      const g = Math.floor(8 + v * 92);
+      const b = Math.floor(135 + v * (-35));
+      return `rgb(${r},${g},${b})`;
+    },
+    cool: (v) => {
+      const r = Math.floor(v * 100);
+      const g = Math.floor(150 + v * 105);
+      const b = Math.floor(200 + v * 55);
+      return `rgb(${r},${g},${b})`;
+    },
+    warm: (v) => {
+      const r = Math.floor(200 + v * 55);
+      const g = Math.floor(100 + v * 55);
+      const b = Math.floor(v * 50);
+      return `rgb(${r},${g},${b})`;
+    },
+  };
+
+  // Handle audio upload
+  const handleAudioUpload = async () => {
+    try {
+      const selected = await open({
+        multiple: false,
+        filters: [{ name: "Audio", extensions: ["mp3", "wav", "m4a", "flac", "ogg"] }],
+      });
+      if (selected) {
+        const filePath = typeof selected === "string" ? selected : selected;
+        const fileData = await readFile(filePath);
+        const base64 = btoa(String.fromCharCode(...new Uint8Array(fileData)));
+        const ext = filePath.split(".").pop() || "mp3";
+        const mimeType = ext === "wav" ? "audio/wav" : ext === "m4a" ? "audio/mp4" : `audio/${ext}`;
+
+        setSpectrogram({
+          audioBase64: `data:${mimeType};base64,${base64}`,
+          audioFilename: filePath.split("/").pop() || "audio",
+          audioUrl: `data:${mimeType};base64,${base64}`,
+        });
+      }
+    } catch (err) {
+      console.error("Audio upload error:", err);
+    }
+  };
+
+  // Initialize Web Audio API
+  const initAudio = async () => {
+    if (!audioRef.current || audioContextRef.current) return;
+
+    try {
+      const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const analyser = audioContext.createAnalyser();
+      analyser.fftSize = spectrogram.fftSize;
+      analyser.smoothingTimeConstant = spectrogram.smoothing;
+      analyser.minDecibels = spectrogram.minDecibels;
+      analyser.maxDecibels = spectrogram.maxDecibels;
+
+      const source = audioContext.createMediaElementSource(audioRef.current);
+      source.connect(analyser);
+      analyser.connect(audioContext.destination);
+
+      audioContextRef.current = audioContext;
+      analyserRef.current = analyser;
+
+      setSpectrogram({ sampleRate: audioContext.sampleRate });
+    } catch (err) {
+      console.error("Audio init error:", err);
+    }
+  };
+
+  // Draw spectrogram
+  const drawSpectrogram = () => {
+    const canvas = canvasRef.current;
+    const analyser = analyserRef.current;
+    if (!canvas || !analyser) return;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const { width, height } = canvas;
+    const bufferLength = analyser.frequencyBinCount;
+    const dataArray = new Uint8Array(bufferLength);
+    analyser.getByteFrequencyData(dataArray);
+
+    // Shift existing image left
+    const imageData = ctx.getImageData(1, 0, width - 1, height);
+    ctx.putImageData(imageData, 0, 0);
+
+    // Draw new column
+    const getColor = colorSchemes[spectrogram.colorScheme] || colorSchemes.viridis;
+    const barHeight = height / bufferLength;
+
+    for (let i = 0; i < bufferLength; i++) {
+      const value = dataArray[i] / 255;
+      const y = height - (i + 1) * barHeight;
+
+      // Apply scale
+      let displayY = y;
+      if (spectrogram.scale === "logarithmic") {
+        const logIndex = Math.log10(1 + i * 9 / bufferLength) * bufferLength;
+        displayY = height - (logIndex / bufferLength) * height;
+      }
+
+      ctx.fillStyle = getColor(value);
+      ctx.fillRect(width - 1, displayY, 1, barHeight);
+    }
+
+    // Draw frequency bands if enabled
+    if (spectrogram.showBands && spectrogram.sampleRate) {
+      const nyquist = spectrogram.sampleRate / 2;
+      spectrogram.bands.forEach((band, idx) => {
+        const binLow = Math.floor((band.minFreq / nyquist) * bufferLength);
+        const binHigh = Math.floor((band.maxFreq / nyquist) * bufferLength);
+        let sum = 0;
+        for (let i = binLow; i < binHigh; i++) {
+          sum += dataArray[i];
+        }
+        const avg = sum / (binHigh - binLow) / 255;
+
+        // Update band amplitude in state
+        const newBands = [...spectrogram.bands];
+        newBands[idx] = { ...newBands[idx], amplitude: avg };
+        // Don't call setSpectrogram here to avoid re-render loop
+      });
+    }
+
+    animationRef.current = requestAnimationFrame(drawSpectrogram);
+  };
+
+  // Start/stop visualization
+  const handlePlay = async () => {
+    if (!audioRef.current) return;
+
+    if (!audioContextRef.current) {
+      await initAudio();
+    }
+
+    if (audioContextRef.current?.state === "suspended") {
+      await audioContextRef.current.resume();
+    }
+
+    audioRef.current.play();
+    setSpectrogram({ isPlaying: true });
+    drawSpectrogram();
+  };
+
+  const handlePause = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
+    setSpectrogram({ isPlaying: false });
+    if (animationRef.current) {
+      cancelAnimationFrame(animationRef.current);
+    }
+  };
+
+  // Cleanup
+  useEffect(() => {
+    return () => {
+      if (animationRef.current) {
+        cancelAnimationFrame(animationRef.current);
+      }
+      if (audioContextRef.current) {
+        audioContextRef.current.close();
+      }
+    };
+  }, []);
+
+  // Update analyser settings when they change
+  useEffect(() => {
+    if (analyserRef.current) {
+      analyserRef.current.fftSize = spectrogram.fftSize;
+      analyserRef.current.smoothingTimeConstant = spectrogram.smoothing;
+      analyserRef.current.minDecibels = spectrogram.minDecibels;
+      analyserRef.current.maxDecibels = spectrogram.maxDecibels;
+    }
+  }, [spectrogram.fftSize, spectrogram.smoothing, spectrogram.minDecibels, spectrogram.maxDecibels]);
+
+  // Clear canvas when no audio
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    if (!spectrogram.audioBase64) {
+      ctx.fillStyle = "#08080a";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#1a1918";
+      ctx.font = "12px monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("Load audio to see spectrogram", canvas.width / 2, canvas.height / 2);
+    }
+  }, [spectrogram.audioBase64]);
+
   return (
-    <div className="text-center py-20">
+    <div className="space-y-8">
       <SectionTitle>Audio Spectrogram</SectionTitle>
-      <p className="text-[11px] text-[#5a5550]">Visualize audio frequencies with Web Audio API.</p>
+
+      <div className="border border-[#18171a] p-4 bg-[#0c0c0e]">
+        <p className="text-[10px] tracking-[0.15em] uppercase text-[#5a5550] mb-2">
+          About Spectrograms
+        </p>
+        <p className="text-[11px] text-[#807a70]">
+          A spectrogram shows <span className="text-[#c9a227]">frequency content over time</span>.
+          Low frequencies (bass) at the bottom, high frequencies (treble) at the top.
+          Brightness indicates energy. Perfect for visualizing the <span className="text-[#c9a227]">texture</span> of sound.
+        </p>
+      </div>
+
+      <div className="grid lg:grid-cols-[1fr,2fr] gap-8">
+        {/* Controls */}
+        <div className="space-y-6">
+          <div>
+            <FieldLabel>Audio File</FieldLabel>
+            <button
+              onClick={handleAudioUpload}
+              className="w-full py-3 border border-dashed border-[#2a2825] text-[10px] tracking-[0.2em] uppercase text-[#5a5550] hover:border-[#c9a227]/50 hover:text-[#c9a227]"
+            >
+              {spectrogram.audioFilename || "Upload Audio File"}
+            </button>
+          </div>
+
+          {spectrogram.audioBase64 && (
+            <>
+              <audio
+                ref={audioRef}
+                src={spectrogram.audioBase64}
+                onTimeUpdate={(e) => setSpectrogram({ currentTime: e.currentTarget.currentTime })}
+                onLoadedMetadata={(e) => setSpectrogram({ duration: e.currentTarget.duration })}
+                onEnded={handlePause}
+                style={{ display: "none" }}
+              />
+
+              <div className="flex gap-2">
+                <button
+                  onClick={spectrogram.isPlaying ? handlePause : handlePlay}
+                  className="flex-1 py-2 border border-[#c9a227]/50 text-[10px] tracking-[0.2em] uppercase text-[#c9a227] hover:bg-[#c9a227]/10"
+                >
+                  {spectrogram.isPlaying ? "Pause" : "Play"}
+                </button>
+              </div>
+
+              <div>
+                <FieldLabel>Color Scheme</FieldLabel>
+                <select
+                  value={spectrogram.colorScheme}
+                  onChange={(e) => setSpectrogram({ colorScheme: e.target.value as any })}
+                  className="w-full bg-[#0c0c0e] border border-[#18171a] px-3 py-2 text-[11px] text-[#b0a890]"
+                >
+                  <option value="viridis">Viridis (Default)</option>
+                  <option value="magma">Magma (Purple-Orange)</option>
+                  <option value="inferno">Inferno (Black-Yellow)</option>
+                  <option value="plasma">Plasma (Purple-Yellow)</option>
+                  <option value="cool">Cool (Blue-Cyan)</option>
+                  <option value="warm">Warm (Red-Yellow)</option>
+                </select>
+              </div>
+
+              <div>
+                <FieldLabel>Frequency Scale</FieldLabel>
+                <select
+                  value={spectrogram.scale}
+                  onChange={(e) => setSpectrogram({ scale: e.target.value as any })}
+                  className="w-full bg-[#0c0c0e] border border-[#18171a] px-3 py-2 text-[11px] text-[#b0a890]"
+                >
+                  <option value="linear">Linear</option>
+                  <option value="logarithmic">Logarithmic (Perceptual)</option>
+                </select>
+              </div>
+
+              <div>
+                <FieldLabel>FFT Size: {spectrogram.fftSize}</FieldLabel>
+                <select
+                  value={spectrogram.fftSize}
+                  onChange={(e) => setSpectrogram({ fftSize: Number(e.target.value) })}
+                  className="w-full bg-[#0c0c0e] border border-[#18171a] px-3 py-2 text-[11px] text-[#b0a890]"
+                >
+                  <option value={512}>512 (Fast, Low Res)</option>
+                  <option value={1024}>1024</option>
+                  <option value={2048}>2048 (Default)</option>
+                  <option value={4096}>4096 (Detailed)</option>
+                  <option value={8192}>8192 (High Res, Slow)</option>
+                </select>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[10px] text-[#5a5550] mb-1">
+                  <span>Smoothing</span>
+                  <span>{spectrogram.smoothing.toFixed(2)}</span>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="0.99"
+                  step="0.01"
+                  value={spectrogram.smoothing}
+                  onChange={(e) => setSpectrogram({ smoothing: Number(e.target.value) })}
+                  className="w-full"
+                />
+              </div>
+
+              <label className="flex items-center gap-2 text-[11px] text-[#807a70]">
+                <input
+                  type="checkbox"
+                  checked={spectrogram.showBands}
+                  onChange={(e) => setSpectrogram({ showBands: e.target.checked })}
+                  className="accent-[#c9a227]"
+                />
+                Show Frequency Bands
+              </label>
+            </>
+          )}
+        </div>
+
+        {/* Visualization */}
+        <div className="space-y-4">
+          <div className="border border-[#18171a] bg-[#08080a] p-4">
+            <canvas
+              ref={canvasRef}
+              width={800}
+              height={400}
+              className="w-full"
+              style={{ imageRendering: "pixelated" }}
+            />
+          </div>
+
+          {/* Frequency Bands Display */}
+          {spectrogram.showBands && spectrogram.audioBase64 && (
+            <div className="grid grid-cols-7 gap-2">
+              {spectrogram.bands.map((band) => (
+                <div key={band.name} className="text-center">
+                  <div
+                    className="h-16 rounded-sm transition-all duration-75"
+                    style={{
+                      backgroundColor: band.color,
+                      opacity: 0.3 + band.amplitude * 0.7,
+                      transform: `scaleY(${0.3 + band.amplitude * 0.7})`,
+                      transformOrigin: "bottom",
+                    }}
+                  />
+                  <p className="text-[8px] text-[#5a5550] mt-1">{band.name.split(" ")[0]}</p>
+                  <p className="text-[7px] text-[#3a3530]">{band.minFreq}-{band.maxFreq}Hz</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Time display */}
+          {spectrogram.duration && (
+            <div className="flex justify-between text-[10px] text-[#5a5550]">
+              <span>{spectrogram.currentTime.toFixed(1)}s</span>
+              <span>{spectrogram.duration.toFixed(1)}s</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {spectrogram.error && <ErrorDisplay message={spectrogram.error} />}
     </div>
   );
 }
@@ -1700,9 +2082,11 @@ function EnvelopePanel() {
   };
 
   // Redraw when data changes
-  if (canvasRef.current) {
+  useEffect(() => {
     drawEnvelope();
-  }
+  }, [envelope.rmsEnvelope, envelope.peakEnvelope, envelope.harmonicEnvelope,
+      envelope.percussiveEnvelope, envelope.beats, envelope.currentTime,
+      envelope.showRmsEnvelope, envelope.showPeakEnvelope, envelope.showBeats]);
 
   // Export per-frame energies for video sync
   const handleExport = () => {
