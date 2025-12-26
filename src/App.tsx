@@ -90,16 +90,16 @@ export default function App() {
                 Music
               </NavTab>
               <div className="w-px h-4 bg-[#1a1918] mx-10" />
-              <NavTab active={activeTab === "wan"} onClick={() => setActiveTab("wan")}>
+              <NavTab active={activeTab === "video"} onClick={() => setActiveTab("video")}>
                 Video
               </NavTab>
               <div className="w-px h-4 bg-[#1a1918] mx-10" />
-              <NavTab active={activeTab === "spectrogram"} onClick={() => setActiveTab("spectrogram")}>
-                Spectrogram
+              <NavTab active={activeTab === "spectrum"} onClick={() => setActiveTab("spectrum")}>
+                Spectrum
               </NavTab>
               <div className="w-px h-4 bg-[#1a1918] mx-10" />
-              <NavTab active={activeTab === "envelope"} onClick={() => setActiveTab("envelope")}>
-                Envelope
+              <NavTab active={activeTab === "dynamics"} onClick={() => setActiveTab("dynamics")}>
+                Dynamics
               </NavTab>
             </div>
           </div>
@@ -115,9 +115,9 @@ export default function App() {
           {activeTab === "depth" && <DepthPanel />}
           {activeTab === "splat" && <SplatPanel />}
           {activeTab === "music" && <MusicPanel />}
-          {activeTab === "wan" && <WanPanel />}
-          {activeTab === "spectrogram" && <SpectrogramPanel />}
-          {activeTab === "envelope" && <EnvelopePanel />}
+          {activeTab === "video" && <VideoPanel />}
+          {activeTab === "spectrum" && <SpectrumPanel />}
+          {activeTab === "dynamics" && <DynamicsPanel />}
         </div>
       </main>
 
@@ -859,8 +859,8 @@ function MusicPanel() {
 // Wan Video Panel - Full Implementation with All Models & Audio Reactivity
 // ============================================================================
 
-function WanPanel() {
-  const { wan, setWan } = useAppStore();
+function VideoPanel() {
+  const { video: wan, setVideo: setWan } = useAppStore();
   const [isGenerating, setIsGenerating] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -1475,8 +1475,8 @@ function WanPanel() {
 // Spectrogram Panel (Placeholder)
 // ============================================================================
 
-function SpectrogramPanel() {
-  const { spectrogram, setSpectrogram } = useAppStore();
+function SpectrumPanel() {
+  const { spectrum: spectrogram, setSpectrum: setSpectrogram } = useAppStore();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -1871,8 +1871,8 @@ function SpectrogramPanel() {
 // This is the key view for audio-reactive content creation
 // ============================================================================
 
-function EnvelopePanel() {
-  const { envelope, setEnvelope } = useAppStore();
+function DynamicsPanel() {
+  const { dynamics: envelope, setDynamics: setEnvelope } = useAppStore();
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -1922,22 +1922,22 @@ function EnvelopePanel() {
         error?: string;
       }>("analyze_envelope", {
         audioBase64: envelope.audioBase64,
-        targetFps: envelope.exportFps,
+        targetFps: envelope.targetFps,
       });
 
       if (response.success) {
         setEnvelope({
           waveformData: response.waveform || [],
-          rmsEnvelope: response.rms_envelope || [],
-          peakEnvelope: response.peak_envelope || [],
-          harmonicEnvelope: response.harmonic_envelope || [],
-          percussiveEnvelope: response.percussive_envelope || [],
+          energyCurve: response.rms_envelope || [],
+          peakCurve: response.peak_envelope || [],
+          harmonicCurve: response.harmonic_envelope || [],
+          percussiveCurve: response.percussive_envelope || [],
           beats: response.beats || [],
-          onsets: response.onsets || [],
+          transients: response.onsets || [],
           bpm: response.bpm || null,
           duration: response.duration || null,
           sampleRate: response.sample_rate || null,
-          exportedFrameEnergies: response.rms_envelope || [],
+          frameEnergies: response.rms_envelope || [],
         });
       } else {
         setEnvelope({ error: response.error || "Analysis failed" });
@@ -1961,9 +1961,9 @@ function EnvelopePanel() {
     ctx.fillStyle = "#08080a";
     ctx.fillRect(0, 0, width, height);
 
-    const { rmsEnvelope, peakEnvelope, harmonicEnvelope, percussiveEnvelope, beats, duration, currentTime } = envelope;
+    const { energyCurve, peakCurve, harmonicCurve, percussiveCurve, beats, duration, currentTime } = envelope;
 
-    if (rmsEnvelope.length === 0) {
+    if (energyCurve.length === 0) {
       ctx.fillStyle = "#1a1918";
       ctx.font = "12px monospace";
       ctx.textAlign = "center";
@@ -1971,16 +1971,16 @@ function EnvelopePanel() {
       return;
     }
 
-    const dataLength = rmsEnvelope.length;
+    const dataLength = energyCurve.length;
     const xScale = width / dataLength;
 
     // Draw harmonic envelope (blue, background)
-    if (envelope.showRmsEnvelope && harmonicEnvelope.length > 0) {
+    if (envelope.showEnergy && harmonicCurve.length > 0) {
       ctx.beginPath();
       ctx.moveTo(0, height);
-      for (let i = 0; i < harmonicEnvelope.length; i++) {
+      for (let i = 0; i < harmonicCurve.length; i++) {
         const x = i * xScale;
-        const y = height - harmonicEnvelope[i] * height * 0.9;
+        const y = height - harmonicCurve[i] * height * 0.9;
         ctx.lineTo(x, y);
       }
       ctx.lineTo(width, height);
@@ -1990,12 +1990,12 @@ function EnvelopePanel() {
     }
 
     // Draw percussive envelope (orange, background)
-    if (envelope.showRmsEnvelope && percussiveEnvelope.length > 0) {
+    if (envelope.showEnergy && percussiveCurve.length > 0) {
       ctx.beginPath();
       ctx.moveTo(0, height);
-      for (let i = 0; i < percussiveEnvelope.length; i++) {
+      for (let i = 0; i < percussiveCurve.length; i++) {
         const x = i * xScale;
-        const y = height - percussiveEnvelope[i] * height * 0.9;
+        const y = height - percussiveCurve[i] * height * 0.9;
         ctx.lineTo(x, y);
       }
       ctx.lineTo(width, height);
@@ -2005,12 +2005,12 @@ function EnvelopePanel() {
     }
 
     // Draw RMS envelope (main gold curve)
-    if (envelope.showRmsEnvelope) {
+    if (envelope.showEnergy) {
       ctx.beginPath();
       ctx.moveTo(0, height);
-      for (let i = 0; i < rmsEnvelope.length; i++) {
+      for (let i = 0; i < energyCurve.length; i++) {
         const x = i * xScale;
-        const y = height - rmsEnvelope[i] * height * 0.9;
+        const y = height - energyCurve[i] * height * 0.9;
         ctx.lineTo(x, y);
       }
       ctx.lineTo(width, height);
@@ -2020,9 +2020,9 @@ function EnvelopePanel() {
 
       // Draw RMS line
       ctx.beginPath();
-      for (let i = 0; i < rmsEnvelope.length; i++) {
+      for (let i = 0; i < energyCurve.length; i++) {
         const x = i * xScale;
-        const y = height - rmsEnvelope[i] * height * 0.9;
+        const y = height - energyCurve[i] * height * 0.9;
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
@@ -2032,11 +2032,11 @@ function EnvelopePanel() {
     }
 
     // Draw peak envelope
-    if (envelope.showPeakEnvelope && peakEnvelope.length > 0) {
+    if (envelope.showPeak && peakCurve.length > 0) {
       ctx.beginPath();
-      for (let i = 0; i < peakEnvelope.length; i++) {
+      for (let i = 0; i < peakCurve.length; i++) {
         const x = i * xScale;
-        const y = height - peakEnvelope[i] * height * 0.9;
+        const y = height - peakCurve[i] * height * 0.9;
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
@@ -2084,21 +2084,21 @@ function EnvelopePanel() {
   // Redraw when data changes
   useEffect(() => {
     drawEnvelope();
-  }, [envelope.rmsEnvelope, envelope.peakEnvelope, envelope.harmonicEnvelope,
-      envelope.percussiveEnvelope, envelope.beats, envelope.currentTime,
-      envelope.showRmsEnvelope, envelope.showPeakEnvelope, envelope.showBeats]);
+  }, [envelope.energyCurve, envelope.peakCurve, envelope.harmonicCurve,
+      envelope.percussiveCurve, envelope.beats, envelope.currentTime,
+      envelope.showEnergy, envelope.showPeak, envelope.showBeats]);
 
   // Export per-frame energies for video sync
   const handleExport = () => {
-    if (envelope.exportedFrameEnergies.length === 0) return;
+    if (envelope.frameEnergies.length === 0) return;
 
     const data = {
-      fps: envelope.exportFps,
+      fps: envelope.targetFps,
       duration: envelope.duration,
       bpm: envelope.bpm,
-      frameEnergies: envelope.exportedFrameEnergies,
-      harmonicEnergies: envelope.harmonicEnvelope,
-      percussiveEnergies: envelope.percussiveEnvelope,
+      frameEnergies: envelope.frameEnergies,
+      harmonicEnergies: envelope.harmonicCurve,
+      percussiveEnergies: envelope.percussiveCurve,
       beats: envelope.beats,
     };
 
@@ -2165,8 +2165,8 @@ function EnvelopePanel() {
                 <label className="flex items-center gap-2 text-[11px] text-[#807a70]">
                   <input
                     type="checkbox"
-                    checked={envelope.showRmsEnvelope}
-                    onChange={(e) => setEnvelope({ showRmsEnvelope: e.target.checked })}
+                    checked={envelope.showEnergy}
+                    onChange={(e) => setEnvelope({ showEnergy: e.target.checked })}
                     className="accent-[#c9a227]"
                   />
                   RMS Envelope (Total Energy)
@@ -2174,8 +2174,8 @@ function EnvelopePanel() {
                 <label className="flex items-center gap-2 text-[11px] text-[#807a70]">
                   <input
                     type="checkbox"
-                    checked={envelope.showPeakEnvelope}
-                    onChange={(e) => setEnvelope({ showPeakEnvelope: e.target.checked })}
+                    checked={envelope.showPeak}
+                    onChange={(e) => setEnvelope({ showPeak: e.target.checked })}
                     className="accent-[#c9a227]"
                   />
                   Peak Envelope
@@ -2192,7 +2192,7 @@ function EnvelopePanel() {
               </div>
 
               {/* Analysis Results */}
-              {envelope.rmsEnvelope.length > 0 && (
+              {envelope.energyCurve.length > 0 && (
                 <div className="border border-[#18171a] p-4 bg-[#08080a] space-y-2">
                   <div className="flex justify-between text-[10px]">
                     <span className="text-[#5a5550]">Duration:</span>
@@ -2208,7 +2208,7 @@ function EnvelopePanel() {
                   </div>
                   <div className="flex justify-between text-[10px]">
                     <span className="text-[#5a5550]">Frame Energies:</span>
-                    <span className="text-[#c9a227]">{envelope.exportedFrameEnergies.length} @ {envelope.exportFps}fps</span>
+                    <span className="text-[#c9a227]">{envelope.frameEnergies.length} @ {envelope.targetFps}fps</span>
                   </div>
                 </div>
               )}
@@ -2217,8 +2217,8 @@ function EnvelopePanel() {
               <div>
                 <FieldLabel>Export FPS</FieldLabel>
                 <select
-                  value={envelope.exportFps}
-                  onChange={(e) => setEnvelope({ exportFps: Number(e.target.value) })}
+                  value={envelope.targetFps}
+                  onChange={(e) => setEnvelope({ targetFps: Number(e.target.value) })}
                   className="w-full bg-[#0c0c0e] border border-[#18171a] px-3 py-2 text-[11px] text-[#b0a890]"
                 >
                   <option value={16}>16 fps (Wan default)</option>
@@ -2230,7 +2230,7 @@ function EnvelopePanel() {
               </div>
 
               {/* Export Button */}
-              {envelope.exportedFrameEnergies.length > 0 && (
+              {envelope.frameEnergies.length > 0 && (
                 <button
                   onClick={handleExport}
                   className="w-full py-2 border border-green-500/30 text-[10px] tracking-[0.2em] uppercase text-green-400 hover:bg-green-500/10"

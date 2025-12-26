@@ -13,9 +13,9 @@ export type TabType =
   | "music"
   | "lyrics"
   | "volumetric"
-  | "wan"
-  | "spectrogram"
-  | "envelope"
+  | "video"
+  | "spectrum"
+  | "dynamics"
   | "kandinsky";
 
 // Panel States
@@ -310,65 +310,65 @@ interface SpectrogramPanelState {
   error: string | null;
 }
 
-// Envelope/Waveform Panel - Total audio intensity over time
-// This is the key visualization for audio-reactive content
-export type EnvelopeDisplayMode = "waveform" | "rms" | "peak" | "combined";
+// Audio Dynamics Panel - Temporal energy analysis for audio-reactive content
+// Professional terminology: dynamics = amplitude variation over time
+export type DynamicsDisplayMode = "waveform" | "energy" | "peak" | "layered";
 
-export interface EnvelopeMarker {
-  time: number;       // seconds
+export interface DynamicsMarker {
+  time: number;
   label: string;
-  type: "beat" | "onset" | "section" | "custom";
+  type: "beat" | "transient" | "section" | "cue";
   color: string;
 }
 
-export interface EnvelopeRegion {
+export interface DynamicsRegion {
   startTime: number;
   endTime: number;
   label: string;
-  intensity: number;  // 0-1, average intensity in this region
-  type: "intro" | "verse" | "chorus" | "bridge" | "drop" | "outro" | "custom";
+  intensity: number;
+  type: "intro" | "verse" | "chorus" | "bridge" | "drop" | "outro" | "ambient";
 }
 
-interface EnvelopePanelState {
+interface DynamicsPanelState {
   audioUrl: string | null;
   audioBase64: string | null;
   audioFilename: string;
   duration: number | null;
   sampleRate: number | null;
 
-  // Display settings
-  displayMode: EnvelopeDisplayMode;
+  // Display configuration
+  displayMode: DynamicsDisplayMode;
   showWaveform: boolean;
-  showRmsEnvelope: boolean;
-  showPeakEnvelope: boolean;
+  showEnergy: boolean;
+  showPeak: boolean;
   showBeats: boolean;
-  showOnsets: boolean;
+  showTransients: boolean;
 
-  // Envelope data (computed from audio)
-  waveformData: number[];        // Raw waveform samples (downsampled for display)
-  rmsEnvelope: number[];         // RMS energy over time (0-1)
-  peakEnvelope: number[];        // Peak amplitude over time (0-1)
-  harmonicEnvelope: number[];    // Harmonic content intensity
-  percussiveEnvelope: number[];  // Percussive content intensity
+  // Computed dynamics data
+  waveformData: number[];
+  energyCurve: number[];         // RMS energy (renamed for clarity)
+  peakCurve: number[];
+  harmonicCurve: number[];       // Tonal content
+  percussiveCurve: number[];     // Rhythmic content
 
-  // Beat/onset markers
-  beats: number[];               // Beat timestamps in seconds
-  onsets: number[];              // Onset timestamps (any sound start)
+  // Temporal markers
+  beats: number[];
+  transients: number[];          // Renamed from onsets
   bpm: number | null;
 
-  // User-defined regions for mapping to video segments
-  markers: EnvelopeMarker[];
-  regions: EnvelopeRegion[];
+  // Segmentation
+  markers: DynamicsMarker[];
+  regions: DynamicsRegion[];
 
-  // Playback
+  // Transport
   isPlaying: boolean;
   currentTime: number;
-  zoomLevel: number;             // 1 = fit to view, higher = zoomed in
-  scrollPosition: number;        // 0-1, position in scrollable view
+  zoomLevel: number;
+  scrollPosition: number;
 
-  // Export settings for video generation
-  exportFps: number;             // Target video FPS for envelope export
-  exportedFrameEnergies: number[]; // Per-frame energy values for video sync
+  // Export
+  targetFps: number;
+  frameEnergies: number[];
 
   error: string | null;
 }
@@ -409,14 +409,14 @@ interface AppState {
   lyricVideo: LyricVideoPanelState;
   setLyricVideo: (state: Partial<LyricVideoPanelState>) => void;
 
-  wan: WanPanelState;
-  setWan: (state: Partial<WanPanelState>) => void;
+  video: WanPanelState;
+  setVideo: (state: Partial<WanPanelState>) => void;
 
-  spectrogram: SpectrogramPanelState;
-  setSpectrogram: (state: Partial<SpectrogramPanelState>) => void;
+  spectrum: SpectrogramPanelState;
+  setSpectrum: (state: Partial<SpectrogramPanelState>) => void;
 
-  envelope: EnvelopePanelState;
-  setEnvelope: (state: Partial<EnvelopePanelState>) => void;
+  dynamics: DynamicsPanelState;
+  setDynamics: (state: Partial<DynamicsPanelState>) => void;
 
   kandinsky: KandinskyPanelState;
   setKandinsky: (state: Partial<KandinskyPanelState>) => void;
@@ -511,7 +511,7 @@ export const useAppStore = create<AppState>((set) => ({
   },
   setLyricVideo: (state) => set((prev) => ({ lyricVideo: { ...prev.lyricVideo, ...state } })),
 
-  wan: {
+  video: {
     model: "wan21-t2v",
     prompt: "",
     negativePrompt: "",
@@ -547,9 +547,9 @@ export const useAppStore = create<AppState>((set) => ({
     videoBase64: null,
     error: null,
   },
-  setWan: (state) => set((prev) => ({ wan: { ...prev.wan, ...state } })),
+  setVideo: (state) => set((prev) => ({ video: { ...prev.video, ...state } })),
 
-  spectrogram: {
+  spectrum: {
     audioUrl: null,
     audioBase64: null,
     audioFilename: "",
@@ -567,27 +567,27 @@ export const useAppStore = create<AppState>((set) => ({
     currentTime: 0,
     error: null,
   },
-  setSpectrogram: (state) => set((prev) => ({ spectrogram: { ...prev.spectrogram, ...state } })),
+  setSpectrum: (state) => set((prev) => ({ spectrum: { ...prev.spectrum, ...state } })),
 
-  envelope: {
+  dynamics: {
     audioUrl: null,
     audioBase64: null,
     audioFilename: "",
     duration: null,
     sampleRate: null,
-    displayMode: "combined",
+    displayMode: "layered",
     showWaveform: true,
-    showRmsEnvelope: true,
-    showPeakEnvelope: false,
+    showEnergy: true,
+    showPeak: false,
     showBeats: true,
-    showOnsets: false,
+    showTransients: false,
     waveformData: [],
-    rmsEnvelope: [],
-    peakEnvelope: [],
-    harmonicEnvelope: [],
-    percussiveEnvelope: [],
+    energyCurve: [],
+    peakCurve: [],
+    harmonicCurve: [],
+    percussiveCurve: [],
     beats: [],
-    onsets: [],
+    transients: [],
     bpm: null,
     markers: [],
     regions: [],
@@ -595,11 +595,11 @@ export const useAppStore = create<AppState>((set) => ({
     currentTime: 0,
     zoomLevel: 1,
     scrollPosition: 0,
-    exportFps: 24,
-    exportedFrameEnergies: [],
+    targetFps: 24,
+    frameEnergies: [],
     error: null,
   },
-  setEnvelope: (state) => set((prev) => ({ envelope: { ...prev.envelope, ...state } })),
+  setDynamics: (state) => set((prev) => ({ dynamics: { ...prev.dynamics, ...state } })),
 
   kandinsky: {
     prompt: "",
