@@ -52,22 +52,7 @@
   },
   "plugins": {
     "shell": {
-      "open": true,
-      "scope": [
-        {
-          "name": "python",
-          "cmd": "python3",
-          "args": true
-        },
-        {
-          "name": "conda",
-          "cmd": "conda",
-          "args": true
-        }
-      ]
-    },
-    "fs": {
-      "scope": ["$HOME/**", "$TEMP/**", "$APPDATA/**"]
+      "open": true
     }
   }
 }

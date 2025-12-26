@@ -8,12 +8,23 @@ import { useAppStore, VIDEO_MODEL_INFO, type VideoModel, type AudioReactiveMappi
 // File Upload Utility
 // ============================================================================
 
+// Check if running in Tauri
+const isTauri = () => {
+  return typeof window !== "undefined" && window.__TAURI_INTERNALS__ !== undefined;
+};
+
 // Upload handler with proper error handling
 async function handleFileUpload(
   filters: { name: string; extensions: string[] }[],
   onSuccess: (filePath: string, base64: string, mimeType: string) => void,
   onError?: (error: string) => void
 ) {
+  // Check if we're in Tauri
+  if (!isTauri()) {
+    onError?.("Run with 'cargo tauri dev' to enable file uploads");
+    return;
+  }
+
   try {
     const selected = await open({
       multiple: false,
@@ -215,9 +226,6 @@ function NavTab({
       `}
     >
       {children}
-      {active && (
-        <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-1 h-1 bg-[#c9a227] rounded-full" />
-      )}
     </button>
   );
 }
