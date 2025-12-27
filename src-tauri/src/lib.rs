@@ -4,13 +4,8 @@
 //! including image generation, depth estimation, Gaussian splatting, video generation,
 //! and audio processing.
 
-use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::process::Command;
 use std::fs;
-use tauri::Manager;
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use uuid::Uuid;
 
 mod commands;
 mod models;
@@ -86,6 +81,8 @@ pub fn run() {
             commands::analyze_audio,
             commands::analyze_audio_advanced,
             commands::analyze_envelope,
+            commands::separate_audio_sources,
+            commands::analyze_audio_dynamics,
 
             // Kandinsky 5
             commands::generate_kandinsky_image,

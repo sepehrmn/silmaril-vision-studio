@@ -133,6 +133,67 @@ pub struct EnvelopeAnalysisResult {
     pub error: Option<String>,
 }
 
+/// Separated audio track from SAM Audio / Demucs
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SeparatedTrack {
+    pub label: String,
+    pub envelope: Vec<f64>,
+    pub color: String,
+    pub audio_base64: Option<String>,  // Playable isolated audio as base64
+}
+
+/// SAM Audio source separation result
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SourceSeparationResult {
+    pub success: bool,
+    pub vocals_envelope: Vec<f64>,
+    pub music_envelope: Vec<f64>,
+    pub tracks: Vec<SeparatedTrack>,
+    pub error: Option<String>,
+}
+
+/// Frequency band energy breakdown
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FrequencyBandEnergy {
+    pub sub_bass: Vec<f64>,    // 20-60 Hz
+    pub bass: Vec<f64>,         // 60-250 Hz
+    pub low_mid: Vec<f64>,      // 250-500 Hz
+    pub mid: Vec<f64>,          // 500-2000 Hz
+    pub high_mid: Vec<f64>,     // 2000-4000 Hz
+    pub presence: Vec<f64>,     // 4000-6000 Hz
+    pub brilliance: Vec<f64>,   // 6000-20000 Hz
+}
+
+/// Comprehensive audio dynamics result for Wan audio-reactive generation
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AudioDynamicsResult {
+    pub success: bool,
+    // Core analysis
+    pub rms_envelope: Vec<f64>,
+    pub peak_envelope: Vec<f64>,
+    pub harmonic_envelope: Vec<f64>,
+    pub percussive_envelope: Vec<f64>,
+    // Spectral features
+    pub spectral_centroid: Vec<f64>,
+    pub spectral_flux: Vec<f64>,
+    pub spectral_rolloff: Vec<f64>,
+    pub zero_crossing_rate: Vec<f64>,
+    pub onset_strength: Vec<f64>,
+    // Frequency bands
+    pub frequency_bands: FrequencyBandEnergy,
+    // Chromagram (12 pitch classes)
+    pub chromagram: Vec<Vec<f64>>,
+    // Beat/tempo
+    pub beats: Vec<f64>,
+    pub bpm: Option<f64>,
+    pub downbeats: Vec<f64>,
+    // Metadata
+    pub duration: Option<f64>,
+    pub sample_rate: Option<u32>,
+    pub num_frames: usize,
+    pub error: Option<String>,
+}
+
 // ============================================================================
 // System Models
 // ============================================================================

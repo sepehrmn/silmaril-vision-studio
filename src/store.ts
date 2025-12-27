@@ -14,7 +14,6 @@ export type TabType =
   | "lyrics"
   | "volumetric"
   | "video"
-  | "spectrum"
   | "dynamics"
   | "kandinsky";
 
@@ -370,6 +369,47 @@ interface DynamicsPanelState {
   targetFps: number;
   frameEnergies: number[];
 
+  // SAM Audio source separation
+  samAudioEnabled: boolean;
+  isSeparating: boolean;
+  vocalsCurve: number[];
+  musicCurve: number[];
+  separatedTracks: Array<{
+    label: string;
+    curve: number[];
+    color: string;
+    audioBase64: string | null;  // Playable isolated audio
+  }>;
+
+  // Isolated playback
+  playingIsolated: boolean;  // True when playing a selected isolated track
+
+  // Interactive track selection
+  selectedTrackIndex: number | null;
+  hoveredTrackIndex: number | null;
+
+  // Advanced audio dynamics for Wan audio-reactive
+  spectralCentroid: number[];      // Brightness/timbre over time (Hz normalized 0-1)
+  spectralFlux: number[];          // Rate of spectral change (good for transitions)
+  spectralRolloff: number[];       // Frequency below which 85% energy lies
+  zeroCrossingRate: number[];      // Roughness/noisiness indicator
+  onsetStrength: number[];         // Transient detection strength
+  chromagram: number[][];          // 12 pitch classes over time [time][12]
+
+  // Frequency band energy (7 bands over time)
+  frequencyBands: {
+    subBass: number[];    // 20-60 Hz - for bass drops, rumble
+    bass: number[];       // 60-250 Hz - kick drums, bass
+    lowMid: number[];     // 250-500 Hz - warmth
+    mid: number[];        // 500-2000 Hz - vocals, instruments
+    highMid: number[];    // 2000-4000 Hz - presence
+    presence: number[];   // 4000-6000 Hz - clarity
+    brilliance: number[]; // 6000-20000 Hz - air, shimmer
+  };
+
+  // Audio-reactive export
+  reactiveExportReady: boolean;
+
   error: string | null;
 }
 
@@ -597,6 +637,30 @@ export const useAppStore = create<AppState>((set) => ({
     scrollPosition: 0,
     targetFps: 24,
     frameEnergies: [],
+    samAudioEnabled: true,
+    isSeparating: false,
+    vocalsCurve: [],
+    musicCurve: [],
+    separatedTracks: [],
+    playingIsolated: false,
+    selectedTrackIndex: null,
+    hoveredTrackIndex: null,
+    spectralCentroid: [],
+    spectralFlux: [],
+    spectralRolloff: [],
+    zeroCrossingRate: [],
+    onsetStrength: [],
+    chromagram: [],
+    frequencyBands: {
+      subBass: [],
+      bass: [],
+      lowMid: [],
+      mid: [],
+      highMid: [],
+      presence: [],
+      brilliance: [],
+    },
+    reactiveExportReady: false,
     error: null,
   },
   setDynamics: (state) => set((prev) => ({ dynamics: { ...prev.dynamics, ...state } })),

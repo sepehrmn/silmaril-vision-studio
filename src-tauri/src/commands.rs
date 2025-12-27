@@ -818,8 +818,12 @@ pub async fn analyze_envelope(
             &format!(
                 r#"
 import json
+import warnings
 import numpy as np
 import librosa
+
+# Suppress librosa warnings about audio file format
+warnings.filterwarnings('ignore')
 
 # Load audio
 y, sr = librosa.load('{}', sr=22050)
@@ -827,17 +831,28 @@ duration = librosa.get_duration(y=y, sr=sr)
 
 # Target FPS for video sync
 target_fps = {}
-num_frames = int(duration * target_fps)
-hop_length = max(1, len(y) // num_frames)
+num_frames = max(1, int(duration * target_fps))
 
-# RMS envelope (total energy)
+# Helper function to resample any envelope to target frame count
+def resample_to_frames(envelope, target_len):
+    if len(envelope) == target_len:
+        return envelope
+    if len(envelope) == 0:
+        return np.zeros(target_len)
+    # Use linear interpolation to resample
+    x_old = np.linspace(0, 1, len(envelope))
+    x_new = np.linspace(0, 1, target_len)
+    return np.interp(x_new, x_old, envelope)
+
+# RMS envelope (total energy) - use standard hop for quality, then resample
+hop_length = 512
 rms = librosa.feature.rms(y=y, hop_length=hop_length)[0]
-rms_norm = (rms / (rms.max() + 1e-8)).tolist()
+rms_resampled = resample_to_frames(rms, num_frames)
+rms_norm = (rms_resampled / (rms_resampled.max() + 1e-8)).tolist()
 
-# Peak envelope
-peak = np.maximum.accumulate(np.abs(y.reshape(-1, hop_length if hop_length > 0 else 1).max(axis=1)))
+# Peak envelope - compute per-frame max amplitude
 peak_frames = np.array_split(np.abs(y), num_frames)
-peak_envelope = np.array([np.max(np.abs(chunk)) if len(chunk) > 0 else 0 for chunk in peak_frames])
+peak_envelope = np.array([np.max(chunk) if len(chunk) > 0 else 0.0 for chunk in peak_frames])
 peak_norm = (peak_envelope / (peak_envelope.max() + 1e-8)).tolist()
 
 # HPSS for harmonic/percussive separation
@@ -846,20 +861,30 @@ y_harmonic, y_percussive = librosa.effects.hpss(y)
 harmonic_rms = librosa.feature.rms(y=y_harmonic, hop_length=hop_length)[0]
 percussive_rms = librosa.feature.rms(y=y_percussive, hop_length=hop_length)[0]
 
-harmonic_norm = (harmonic_rms / (harmonic_rms.max() + 1e-8)).tolist()
-percussive_norm = (percussive_rms / (percussive_rms.max() + 1e-8)).tolist()
+harmonic_resampled = resample_to_frames(harmonic_rms, num_frames)
+percussive_resampled = resample_to_frames(percussive_rms, num_frames)
+
+harmonic_norm = (harmonic_resampled / (harmonic_resampled.max() + 1e-8)).tolist()
+percussive_norm = (percussive_resampled / (percussive_resampled.max() + 1e-8)).tolist()
 
 # Beat tracking
 tempo, beat_frames = librosa.beat.beat_track(y=y, sr=sr)
 beat_times = librosa.frames_to_time(beat_frames, sr=sr).tolist()
-bpm = float(tempo) if isinstance(tempo, (int, float, np.number)) else float(tempo[0]) if hasattr(tempo, '__len__') else None
+# Handle tempo - can be scalar or array in different librosa versions
+if hasattr(tempo, '__len__') and len(tempo) > 0:
+    bpm = float(tempo[0])
+elif isinstance(tempo, (int, float, np.floating)):
+    bpm = float(tempo)
+else:
+    bpm = None
 
-# Onset detection
+# Onset detection (transients)
 onset_frames = librosa.onset.onset_detect(y=y, sr=sr)
 onset_times = librosa.frames_to_time(onset_frames, sr=sr).tolist()
 
 # Downsample waveform for display (max 2000 points)
-waveform_display = y[::max(1, len(y) // 2000)].tolist()
+waveform_len = min(2000, len(y))
+waveform_display = resample_to_frames(y, waveform_len).tolist()
 
 result = {{
     'waveform': waveform_display,
@@ -871,7 +896,8 @@ result = {{
     'onsets': onset_times,
     'bpm': bpm,
     'duration': float(duration),
-    'sample_rate': sr
+    'sample_rate': int(sr),
+    'num_frames': num_frames
 }}
 
 print(json.dumps(result))
@@ -886,12 +912,19 @@ print(json.dumps(result))
     // Clean up temp file
     let _ = fs::remove_file(&temp_path);
 
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+
+    tracing::info!("Python stdout: {}", stdout);
+    if !stderr.is_empty() {
+        tracing::warn!("Python stderr: {}", stderr);
+    }
+
     if !result.status.success() {
-        let stderr = String::from_utf8_lossy(&result.stderr);
         return Err(format!("Envelope analysis failed: {}", stderr));
     }
 
-    let output = String::from_utf8_lossy(&result.stdout).trim().to_string();
+    let output = stdout.trim().to_string();
     let data: serde_json::Value = serde_json::from_str(&output)
         .map_err(|e| format!("Failed to parse envelope result: {}", e))?;
 
@@ -928,6 +961,287 @@ print(json.dumps(result))
         bpm: data.get("bpm").and_then(|b| b.as_f64()),
         duration: data.get("duration").and_then(|d| d.as_f64()),
         sample_rate: data.get("sample_rate").and_then(|s| s.as_u64()).map(|s| s as u32),
+        error: None,
+    })
+}
+
+/// Separate audio into stems using Demucs (with HPSS fallback)
+/// Returns playable isolated audio for each stem plus envelope data
+#[tauri::command]
+pub async fn separate_audio_sources(
+    state: State<'_, AppState>,
+    audio_base64: String,
+    target_fps: u32,
+) -> Result<SourceSeparationResult, String> {
+    tracing::info!("Separating audio sources with Demucs at {} fps", target_fps);
+
+    // Create unique ID for this separation
+    let sep_id = Uuid::new_v4();
+    let temp_path = state.temp_dir.join(format!("sep_{}.wav", sep_id));
+    let output_dir = state.temp_dir.join(format!("sep_{}_out", sep_id));
+
+    let audio_data = if audio_base64.contains(',') {
+        audio_base64.split(',').nth(1).unwrap_or(&audio_base64)
+    } else {
+        &audio_base64
+    };
+
+    let bytes = BASE64.decode(audio_data)
+        .map_err(|e| format!("Failed to decode audio: {}", e))?;
+    fs::write(&temp_path, &bytes)
+        .map_err(|e| format!("Failed to write audio: {}", e))?;
+
+    // Create output directory
+    fs::create_dir_all(&output_dir).ok();
+
+    // Run Demucs source separation (falls back to HPSS if not installed)
+    let result = Command::new("python3")
+        .args([
+            "-c",
+            &format!(
+                r##"
+import json
+import warnings
+import sys
+import os
+import base64
+import tempfile
+
+warnings.filterwarnings('ignore')
+
+audio_path = '{}'
+output_dir = '{}'
+target_fps = {}
+
+def audio_to_base64(audio_array, sr):
+    """Convert numpy audio array to base64-encoded WAV"""
+    import io
+    import soundfile as sf
+    buffer = io.BytesIO()
+    sf.write(buffer, audio_array, sr, format='WAV')
+    buffer.seek(0)
+    return base64.b64encode(buffer.read()).decode('utf-8')
+
+def compute_envelope(y_track, sr, num_frames):
+    """Compute normalized RMS envelope"""
+    import numpy as np
+    import librosa
+    if len(y_track) == 0:
+        return [0.0] * num_frames
+    hop_length = 512
+    rms = librosa.feature.rms(y=y_track, hop_length=hop_length)[0]
+    # Resample to target frames
+    if len(rms) != num_frames:
+        x_old = np.linspace(0, 1, len(rms))
+        x_new = np.linspace(0, 1, num_frames)
+        rms = np.interp(x_new, x_old, rms)
+    max_val = rms.max()
+    if max_val < 1e-8:
+        return [0.0] * num_frames
+    return (rms / max_val).tolist()
+
+try:
+    import numpy as np
+    import librosa
+    import soundfile as sf
+except ImportError as e:
+    print(json.dumps({{"error": f"Missing dependency: {{e}}"}}))
+    sys.exit(1)
+
+# Load audio
+y, sr = librosa.load(audio_path, sr=44100, mono=False)
+if y.ndim == 1:
+    y = np.stack([y, y])  # Convert mono to stereo
+duration = librosa.get_duration(y=y[0], sr=sr)
+num_frames = max(1, int(duration * target_fps))
+
+tracks = []
+use_demucs = False
+
+# Try Demucs first
+try:
+    import torch
+    import torchaudio
+    from demucs.pretrained import get_model
+    from demucs.apply import apply_model
+
+    # Load Demucs model (htdemucs is the default 4-stem model)
+    model = get_model('htdemucs')
+    model.eval()
+
+    # Use MPS if available (Apple Silicon)
+    if torch.backends.mps.is_available():
+        device = torch.device('mps')
+    elif torch.cuda.is_available():
+        device = torch.device('cuda')
+    else:
+        device = torch.device('cpu')
+
+    model.to(device)
+
+    # Prepare audio tensor
+    audio_tensor = torch.tensor(y, dtype=torch.float32).unsqueeze(0)  # [1, 2, samples]
+    audio_tensor = audio_tensor.to(device)
+
+    # Apply separation
+    with torch.no_grad():
+        sources = apply_model(model, audio_tensor, device=device, progress=False)
+
+    # sources shape: [1, 4, 2, samples] - 4 stems: drums, bass, other, vocals
+    sources = sources.cpu().numpy()[0]  # [4, 2, samples]
+
+    stem_names = ['drums', 'bass', 'other', 'vocals']
+    stem_colors = ['#f97316', '#3b82f6', '#8b5cf6', '#22c55e']
+    stem_labels = ['Drums', 'Bass', 'Other', 'Vocals']
+
+    for i, (name, color, label) in enumerate(zip(stem_names, stem_colors, stem_labels)):
+        stem_audio = sources[i]  # [2, samples]
+        # Mix to mono for envelope
+        mono = np.mean(stem_audio, axis=0)
+        envelope = compute_envelope(mono, sr, num_frames)
+        # Encode stereo audio as base64 WAV
+        audio_b64 = audio_to_base64(stem_audio.T, sr)  # sf.write expects [samples, channels]
+        tracks.append({{
+            "label": label,
+            "envelope": envelope,
+            "color": color,
+            "audio_base64": f"data:audio/wav;base64,{{audio_b64}}"
+        }})
+
+    use_demucs = True
+
+except Exception as demucs_error:
+    # Fall back to HPSS if Demucs fails
+    pass
+
+if not use_demucs:
+    # Fallback: Use librosa HPSS (harmonic/percussive separation)
+    y_mono = np.mean(y, axis=0) if y.ndim > 1 else y
+
+    # HPSS separation
+    y_harmonic, y_percussive = librosa.effects.hpss(y_mono)
+
+    # Frequency-based bass extraction
+    S = np.abs(librosa.stft(y_mono))
+    freqs = librosa.fft_frequencies(sr=sr)
+
+    # Bass: frequencies below 250Hz
+    bass_mask = freqs < 250
+    bass_spec = np.zeros_like(S)
+    bass_spec[bass_mask, :] = S[bass_mask, :]
+    y_bass = librosa.istft(bass_spec)
+
+    # High frequencies for "other/vocals" estimation
+    high_mask = freqs > 2000
+    high_spec = np.zeros_like(S)
+    high_spec[high_mask, :] = S[high_mask, :]
+    y_high = librosa.istft(high_spec)
+
+    stems = [
+        ('Percussion', y_percussive, '#f97316'),
+        ('Bass (est.)', y_bass, '#3b82f6'),
+        ('Music (est.)', y_harmonic, '#8b5cf6'),
+        ('Vocals (est.)', y_high, '#22c55e'),
+    ]
+
+    for label, audio, color in stems:
+        envelope = compute_envelope(audio, sr, num_frames)
+        # Pad/trim to match original length
+        if len(audio) < len(y_mono):
+            audio = np.pad(audio, (0, len(y_mono) - len(audio)))
+        else:
+            audio = audio[:len(y_mono)]
+        audio_b64 = audio_to_base64(audio, sr)
+        tracks.append({{
+            "label": label,
+            "envelope": envelope,
+            "color": color,
+            "audio_base64": f"data:audio/wav;base64,{{audio_b64}}"
+        }})
+
+# Get vocals and music envelopes for legacy compatibility
+vocals_envelope = next((t['envelope'] for t in tracks if 'Vocal' in t['label']), [])
+music_envelope = next((t['envelope'] for t in tracks if 'Music' in t['label'] or 'Other' in t['label']), [])
+
+result = {{
+    "vocals_envelope": vocals_envelope,
+    "music_envelope": music_envelope,
+    "tracks": tracks,
+    "used_demucs": use_demucs
+}}
+
+print(json.dumps(result))
+"##,
+                temp_path.to_str().unwrap(),
+                output_dir.to_str().unwrap(),
+                target_fps
+            ),
+        ])
+        .env("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+        .output()
+        .map_err(|e| format!("Failed to run source separation: {}", e))?;
+
+    // Clean up temp files
+    let _ = fs::remove_file(&temp_path);
+    let _ = fs::remove_dir_all(&output_dir);
+
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+
+    tracing::info!("Source separation completed");
+    if !stderr.is_empty() && !result.status.success() {
+        tracing::warn!("stderr: {}", stderr);
+    }
+
+    if !result.status.success() {
+        return Err(format!("Source separation failed: {}", stderr));
+    }
+
+    let output = stdout.trim().to_string();
+    if output.is_empty() {
+        return Err("Source separation returned empty output".to_string());
+    }
+
+    let data: serde_json::Value = serde_json::from_str(&output)
+        .map_err(|e| format!("Failed to parse separation result: {} (output: {})", e, &output[..output.len().min(500)]))?;
+
+    // Check for error in JSON response
+    if let Some(error) = data.get("error").and_then(|e| e.as_str()) {
+        return Err(format!("Source separation error: {}", error));
+    }
+
+    let used_demucs = data.get("used_demucs").and_then(|v| v.as_bool()).unwrap_or(false);
+    tracing::info!("Used Demucs: {}", used_demucs);
+
+    let tracks: Vec<SeparatedTrack> = data.get("tracks")
+        .and_then(|t| t.as_array())
+        .map(|arr| arr.iter()
+            .filter_map(|t| {
+                Some(SeparatedTrack {
+                    label: t.get("label")?.as_str()?.to_string(),
+                    envelope: t.get("envelope")?
+                        .as_array()?
+                        .iter()
+                        .filter_map(|v| v.as_f64())
+                        .collect(),
+                    color: t.get("color")?.as_str()?.to_string(),
+                    audio_base64: t.get("audio_base64").and_then(|a| a.as_str()).map(|s| s.to_string()),
+                })
+            })
+            .collect())
+        .unwrap_or_default();
+
+    Ok(SourceSeparationResult {
+        success: true,
+        vocals_envelope: data.get("vocals_envelope")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_f64()).collect())
+            .unwrap_or_default(),
+        music_envelope: data.get("music_envelope")
+            .and_then(|m| m.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_f64()).collect())
+            .unwrap_or_default(),
+        tracks,
         error: None,
     })
 }
@@ -1128,4 +1442,268 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelInfo>, S
     }
 
     Ok(models)
+}
+
+// ============================================================================
+// Comprehensive Audio Dynamics for Wan Audio-Reactive
+// ============================================================================
+
+/// Comprehensive audio dynamics analysis for Wan audio-reactive video generation
+/// Returns all spectral features, frequency bands, and reactive parameters
+#[tauri::command]
+pub async fn analyze_audio_dynamics(
+    state: State<'_, AppState>,
+    audio_base64: String,
+    target_fps: u32,
+) -> Result<AudioDynamicsResult, String> {
+    tracing::info!("Analyzing audio dynamics for reactive generation at {} fps", target_fps);
+
+    // Save audio to temp file
+    let temp_path = state.temp_dir.join(format!("dynamics_{}.mp3", Uuid::new_v4()));
+
+    let audio_data = if audio_base64.contains(',') {
+        audio_base64.split(',').nth(1).unwrap_or(&audio_base64)
+    } else {
+        &audio_base64
+    };
+
+    let bytes = BASE64.decode(audio_data)
+        .map_err(|e| format!("Failed to decode audio: {}", e))?;
+    fs::write(&temp_path, bytes)
+        .map_err(|e| format!("Failed to write audio: {}", e))?;
+
+    // Run comprehensive audio dynamics analysis
+    let result = Command::new("python3")
+        .args([
+            "-c",
+            &format!(
+                r##"
+import json
+import warnings
+import sys
+import numpy as np
+
+warnings.filterwarnings('ignore')
+
+try:
+    import librosa
+except ImportError as e:
+    print(json.dumps({{"error": f"Missing librosa: {{e}}"}}))
+    sys.exit(1)
+
+audio_path = '{}'
+target_fps = {}
+
+try:
+    # Load audio
+    y, sr = librosa.load(audio_path, sr=22050)
+    duration = librosa.get_duration(y=y, sr=sr)
+    num_frames = max(1, int(duration * target_fps))
+    hop_length = 512
+
+    def resample_to_frames(data, target_len):
+        if len(data) == target_len:
+            return data
+        if len(data) == 0:
+            return np.zeros(target_len)
+        x_old = np.linspace(0, 1, len(data))
+        x_new = np.linspace(0, 1, target_len)
+        return np.interp(x_new, x_old, data)
+
+    def normalize(data):
+        max_val = np.max(np.abs(data))
+        return (data / (max_val + 1e-8)).tolist() if max_val > 1e-8 else [0.0] * len(data)
+
+    # Core analysis: RMS and Peak
+    rms = librosa.feature.rms(y=y, hop_length=hop_length)[0]
+    rms_resampled = resample_to_frames(rms, num_frames)
+    rms_envelope = normalize(rms_resampled)
+
+    # Peak envelope
+    peak_env = np.abs(librosa.onset.onset_strength(y=y, sr=sr, hop_length=hop_length))
+    peak_resampled = resample_to_frames(peak_env, num_frames)
+    peak_envelope = normalize(peak_resampled)
+
+    # HPSS: Harmonic-Percussive Source Separation
+    y_harmonic, y_percussive = librosa.effects.hpss(y)
+    harmonic_rms = librosa.feature.rms(y=y_harmonic, hop_length=hop_length)[0]
+    percussive_rms = librosa.feature.rms(y=y_percussive, hop_length=hop_length)[0]
+    harmonic_envelope = normalize(resample_to_frames(harmonic_rms, num_frames))
+    percussive_envelope = normalize(resample_to_frames(percussive_rms, num_frames))
+
+    # Spectral Centroid (brightness/timbre)
+    cent = librosa.feature.spectral_centroid(y=y, sr=sr, hop_length=hop_length)[0]
+    spectral_centroid = normalize(resample_to_frames(cent, num_frames))
+
+    # Spectral Flux (rate of change)
+    S = np.abs(librosa.stft(y, hop_length=hop_length))
+    flux = np.sqrt(np.sum(np.diff(S, axis=1)**2, axis=0))
+    flux = np.concatenate([[0], flux])  # Pad to match length
+    spectral_flux = normalize(resample_to_frames(flux, num_frames))
+
+    # Spectral Rolloff (frequency below which 85% energy lies)
+    rolloff = librosa.feature.spectral_rolloff(y=y, sr=sr, hop_length=hop_length)[0]
+    spectral_rolloff = normalize(resample_to_frames(rolloff, num_frames))
+
+    # Zero Crossing Rate (roughness/noisiness)
+    zcr = librosa.feature.zero_crossing_rate(y, hop_length=hop_length)[0]
+    zero_crossing_rate = normalize(resample_to_frames(zcr, num_frames))
+
+    # Onset Strength (transient detection)
+    onset_env = librosa.onset.onset_strength(y=y, sr=sr, hop_length=hop_length)
+    onset_strength = normalize(resample_to_frames(onset_env, num_frames))
+
+    # Frequency Band Energy
+    freqs = librosa.fft_frequencies(sr=sr)
+
+    def get_band_energy(S, freqs, low, high, num_frames):
+        mask = (freqs >= low) & (freqs < high)
+        band_energy = np.sum(S[mask, :], axis=0)
+        return normalize(resample_to_frames(band_energy, num_frames))
+
+    frequency_bands = {{
+        "sub_bass": get_band_energy(S, freqs, 20, 60, num_frames),
+        "bass": get_band_energy(S, freqs, 60, 250, num_frames),
+        "low_mid": get_band_energy(S, freqs, 250, 500, num_frames),
+        "mid": get_band_energy(S, freqs, 500, 2000, num_frames),
+        "high_mid": get_band_energy(S, freqs, 2000, 4000, num_frames),
+        "presence": get_band_energy(S, freqs, 4000, 6000, num_frames),
+        "brilliance": get_band_energy(S, freqs, 6000, 20000, num_frames),
+    }}
+
+    # Chromagram (12 pitch classes)
+    chroma = librosa.feature.chroma_cqt(y=y, sr=sr, hop_length=hop_length)
+    chroma_resampled = []
+    for i in range(12):
+        chroma_resampled.append(normalize(resample_to_frames(chroma[i], num_frames)))
+    chromagram = list(zip(*chroma_resampled))  # Transpose to [time][12]
+
+    # Beat tracking
+    tempo, beat_frames = librosa.beat.beat_track(y=y, sr=sr, hop_length=hop_length)
+    beat_times = librosa.frames_to_time(beat_frames, sr=sr, hop_length=hop_length)
+    beats = [float(t * 1000) for t in beat_times]  # Convert to ms
+
+    bpm = float(tempo) if isinstance(tempo, (int, float)) else float(tempo[0]) if hasattr(tempo, '__len__') else None
+
+    # Downbeat estimation (first beat of each measure, assuming 4/4)
+    downbeats = beats[::4] if len(beats) >= 4 else beats
+
+    result = {{
+        "rms_envelope": rms_envelope,
+        "peak_envelope": peak_envelope,
+        "harmonic_envelope": harmonic_envelope,
+        "percussive_envelope": percussive_envelope,
+        "spectral_centroid": spectral_centroid,
+        "spectral_flux": spectral_flux,
+        "spectral_rolloff": spectral_rolloff,
+        "zero_crossing_rate": zero_crossing_rate,
+        "onset_strength": onset_strength,
+        "frequency_bands": frequency_bands,
+        "chromagram": [list(c) for c in chromagram],
+        "beats": beats,
+        "bpm": bpm,
+        "downbeats": downbeats,
+        "duration": duration,
+        "sample_rate": int(sr),
+        "num_frames": num_frames,
+    }}
+
+    print(json.dumps(result))
+
+except Exception as e:
+    import traceback
+    print(json.dumps({{"error": str(e), "traceback": traceback.format_exc()}}))
+    sys.exit(1)
+"##,
+                temp_path.to_str().unwrap(),
+                target_fps
+            ),
+        ])
+        .output()
+        .map_err(|e| format!("Failed to run dynamics analysis: {}", e))?;
+
+    // Clean up temp file
+    let _ = fs::remove_file(&temp_path);
+
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+
+    tracing::info!("Audio dynamics analysis completed");
+    if !stderr.is_empty() {
+        tracing::debug!("stderr: {}", stderr);
+    }
+
+    if !result.status.success() {
+        return Err(format!("Audio dynamics analysis failed: {}", stderr));
+    }
+
+    let output = stdout.trim().to_string();
+    if output.is_empty() {
+        return Err("Audio dynamics analysis returned empty output".to_string());
+    }
+
+    let data: serde_json::Value = serde_json::from_str(&output)
+        .map_err(|e| format!("Failed to parse dynamics result: {} (output: {})", e, &output[..output.len().min(500)]))?;
+
+    // Check for error in JSON response
+    if let Some(error) = data.get("error").and_then(|e| e.as_str()) {
+        return Err(format!("Audio dynamics error: {}", error));
+    }
+
+    // Parse frequency bands
+    let bands = data.get("frequency_bands");
+    let frequency_bands = FrequencyBandEnergy {
+        sub_bass: bands.and_then(|b| b.get("sub_bass")).and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default(),
+        bass: bands.and_then(|b| b.get("bass")).and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default(),
+        low_mid: bands.and_then(|b| b.get("low_mid")).and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default(),
+        mid: bands.and_then(|b| b.get("mid")).and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default(),
+        high_mid: bands.and_then(|b| b.get("high_mid")).and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default(),
+        presence: bands.and_then(|b| b.get("presence")).and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default(),
+        brilliance: bands.and_then(|b| b.get("brilliance")).and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default(),
+    };
+
+    // Parse chromagram
+    let chromagram: Vec<Vec<f64>> = data.get("chromagram")
+        .and_then(|c| c.as_array())
+        .map(|arr| arr.iter()
+            .filter_map(|row| row.as_array()
+                .map(|r| r.iter().filter_map(|v| v.as_f64()).collect()))
+            .collect())
+        .unwrap_or_default();
+
+    fn extract_vec(data: &serde_json::Value, key: &str) -> Vec<f64> {
+        data.get(key)
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_f64()).collect())
+            .unwrap_or_default()
+    }
+
+    Ok(AudioDynamicsResult {
+        success: true,
+        rms_envelope: extract_vec(&data, "rms_envelope"),
+        peak_envelope: extract_vec(&data, "peak_envelope"),
+        harmonic_envelope: extract_vec(&data, "harmonic_envelope"),
+        percussive_envelope: extract_vec(&data, "percussive_envelope"),
+        spectral_centroid: extract_vec(&data, "spectral_centroid"),
+        spectral_flux: extract_vec(&data, "spectral_flux"),
+        spectral_rolloff: extract_vec(&data, "spectral_rolloff"),
+        zero_crossing_rate: extract_vec(&data, "zero_crossing_rate"),
+        onset_strength: extract_vec(&data, "onset_strength"),
+        frequency_bands,
+        chromagram,
+        beats: extract_vec(&data, "beats"),
+        bpm: data.get("bpm").and_then(|v| v.as_f64()),
+        downbeats: extract_vec(&data, "downbeats"),
+        duration: data.get("duration").and_then(|v| v.as_f64()),
+        sample_rate: data.get("sample_rate").and_then(|v| v.as_u64()).map(|v| v as u32),
+        num_frames: data.get("num_frames").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+        error: None,
+    })
 }
