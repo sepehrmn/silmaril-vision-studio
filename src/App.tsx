@@ -535,7 +535,7 @@ function ControlNetDrawingSection({
                   try {
                     const response = await invoke<{ success: boolean; control_base64?: string; error?: string }>(
                       "extract_control",
-                      { imagePath: referenceImageUrl, controlType }
+                      { image_path: referenceImageUrl, control_type: controlType }
                     );
                     if (response.success && response.control_base64) {
                       setControlImage(response.control_base64, response.control_base64);
@@ -603,7 +603,7 @@ function GeneratePanel() {
     try {
       const response = await invoke<{ success: boolean; url?: string; error?: string }>("generate_image", {
         prompt,
-        imageSize,
+        image_size: imageSize,
         quality,
       });
 
@@ -690,10 +690,127 @@ function GeneratePanel() {
 // ============================================================================
 
 function EditPanel() {
+  const { edit, setEdit } = useAppStore();
+  const { prompt, imageUrl, previewUrl, quality, result, error } = edit;
+  const [isLoading, setIsLoading] = useState(false);
+
+  const handleUpload = (filePath: string, base64: string, mimeType: string) => {
+    const dataUrl = `data:${mimeType};base64,${base64}`;
+    setEdit({ imageUrl: filePath, previewUrl: dataUrl, result: null, error: null });
+  };
+
+  const handleEdit = async () => {
+    if (!prompt.trim() || !imageUrl) return;
+    setIsLoading(true);
+    setEdit({ error: null, result: null });
+
+    try {
+      const response = await invoke<{ success: boolean; url?: string; error?: string }>("edit_image", {
+        prompt,
+        image_url: previewUrl || imageUrl,
+        quality,
+      });
+
+      if (response.success && response.url) {
+        setEdit({ result: response.url });
+      } else {
+        setEdit({ error: response.error || "Edit failed" });
+      }
+    } catch (err) {
+      setEdit({ error: err instanceof Error ? err.message : "An error occurred" });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   return (
-    <div className="text-center py-20">
-      <SectionTitle>Image Editing</SectionTitle>
-      <p className="text-[11px] text-[#5a5550]">Upload an image and describe the changes you want to make.</p>
+    <div className="grid lg:grid-cols-[1fr,1.2fr] gap-20">
+      <div className="space-y-10">
+        <SectionTitle>Image Editing</SectionTitle>
+
+        {/* Image Upload */}
+        <div>
+          <FieldLabel>Source Image</FieldLabel>
+          <UploadButton
+            label={previewUrl ? "Change Image" : "Upload Image"}
+            accept="image"
+            onUpload={handleUpload}
+          />
+          {previewUrl && (
+            <div className="mt-4 relative">
+              <img
+                src={previewUrl}
+                alt="Source"
+                className="w-full aspect-square object-cover border border-[#18171a]"
+              />
+              <button
+                onClick={() => setEdit({ imageUrl: "", previewUrl: null, result: null })}
+                className="absolute top-2 right-2 w-6 h-6 bg-red-500/80 text-white text-[12px] rounded flex items-center justify-center"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Prompt */}
+        <div>
+          <FieldLabel>Edit Instructions</FieldLabel>
+          <textarea
+            value={prompt}
+            onChange={(e) => setEdit({ prompt: e.target.value })}
+            placeholder="Describe the changes you want to make..."
+            className="w-full h-32 bg-[#0c0c0e] border border-[#18171a] px-4 py-3 text-[12px] leading-relaxed text-[#b0a890] placeholder-[#3d3a38] focus:outline-none focus:border-[#c9a227]/30 resize-none"
+          />
+        </div>
+
+        {/* Quality */}
+        <div>
+          <FieldLabel>Quality</FieldLabel>
+          <select
+            value={quality}
+            onChange={(e) => setEdit({ quality: e.target.value })}
+            className="w-full bg-[#0c0c0e] border border-[#18171a] px-3 py-2 text-[11px] text-[#b0a890]"
+          >
+            <option value="hd">HD</option>
+            <option value="standard">Standard</option>
+          </select>
+        </div>
+
+        <ActionButton onClick={handleEdit} disabled={!prompt.trim() || !imageUrl} loading={isLoading}>
+          Edit Image
+        </ActionButton>
+
+        {error && <ErrorDisplay message={error} />}
+      </div>
+
+      <div>
+        <SectionTitle>Result</SectionTitle>
+        {result ? (
+          <div className="relative">
+            <img
+              src={result}
+              alt="Edited"
+              className="w-full aspect-square object-cover border border-[#18171a]"
+            />
+            <a
+              href={result}
+              download="edited_image.png"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="absolute bottom-4 right-4 px-4 py-2 bg-[#c9a227]/90 text-[#0a0a0c] text-[10px] tracking-[0.2em] uppercase"
+            >
+              Download
+            </a>
+          </div>
+        ) : (
+          <div className="aspect-square border border-dashed border-[#18171a] flex items-center justify-center">
+            <p className="text-[11px] text-[#3d3a38] tracking-wider">
+              {previewUrl ? "Ready to edit" : "Upload an image to begin"}
+            </p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -703,10 +820,135 @@ function EditPanel() {
 // ============================================================================
 
 function LayersPanel() {
+  const { layers, setLayers } = useAppStore();
+  const { imageUrl, previewUrl, numLayers, result, error } = layers;
+  const [isLoading, setIsLoading] = useState(false);
+
+  const handleUpload = (filePath: string, base64: string, mimeType: string) => {
+    const dataUrl = `data:${mimeType};base64,${base64}`;
+    setLayers({ imageUrl: filePath, previewUrl: dataUrl, result: null, error: null });
+  };
+
+  const handleDetect = async () => {
+    if (!imageUrl) return;
+    setIsLoading(true);
+    setLayers({ error: null, result: null });
+
+    try {
+      const response = await invoke<{
+        success: boolean;
+        layers?: Array<{ url: string; label: string }>;
+        error?: string;
+      }>("detect_layers", {
+        image_url: previewUrl || imageUrl,
+        num_layers: numLayers,
+      });
+
+      if (response.success && response.layers) {
+        setLayers({ result: response.layers });
+      } else {
+        setLayers({ error: response.error || "Layer detection failed" });
+      }
+    } catch (err) {
+      setLayers({ error: err instanceof Error ? err.message : "An error occurred" });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   return (
-    <div className="text-center py-20">
-      <SectionTitle>Layer Detection</SectionTitle>
-      <p className="text-[11px] text-[#5a5550]">Decompose images into semantic layers using Qwen Image Layered.</p>
+    <div className="space-y-10">
+      <div className="grid lg:grid-cols-[1fr,2fr] gap-20">
+        <div className="space-y-10">
+          <SectionTitle>Layer Detection</SectionTitle>
+
+          {/* Image Upload */}
+          <div>
+            <FieldLabel>Source Image</FieldLabel>
+            <UploadButton
+              label={previewUrl ? "Change Image" : "Upload Image"}
+              accept="image"
+              onUpload={handleUpload}
+            />
+            {previewUrl && (
+              <div className="mt-4 relative">
+                <img
+                  src={previewUrl}
+                  alt="Source"
+                  className="w-full aspect-square object-cover border border-[#18171a]"
+                />
+                <button
+                  onClick={() => setLayers({ imageUrl: "", previewUrl: null, result: null })}
+                  className="absolute top-2 right-2 w-6 h-6 bg-red-500/80 text-white text-[12px] rounded flex items-center justify-center"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Number of Layers */}
+          <div>
+            <div className="flex justify-between text-[10px] text-[#5a5550] mb-2">
+              <FieldLabel>Number of Layers</FieldLabel>
+              <span className="text-[#c9a227]">{numLayers}</span>
+            </div>
+            <input
+              type="range"
+              min="2"
+              max="8"
+              step="1"
+              value={numLayers}
+              onChange={(e) => setLayers({ numLayers: Number(e.target.value) })}
+              className="w-full"
+            />
+          </div>
+
+          <ActionButton onClick={handleDetect} disabled={!imageUrl} loading={isLoading}>
+            Detect Layers
+          </ActionButton>
+
+          {error && <ErrorDisplay message={error} />}
+        </div>
+
+        {/* Results Grid */}
+        <div>
+          <SectionTitle>Detected Layers</SectionTitle>
+          {result && result.length > 0 ? (
+            <div className="grid grid-cols-2 gap-4">
+              {result.map((layer, index) => (
+                <div key={index} className="relative group">
+                  <img
+                    src={layer.url}
+                    alt={layer.label}
+                    className="w-full aspect-square object-cover border border-[#18171a]"
+                  />
+                  <div className="absolute bottom-0 left-0 right-0 bg-[#0a0a0c]/90 px-3 py-2">
+                    <p className="text-[10px] text-[#c9a227] tracking-wider uppercase truncate">
+                      {layer.label}
+                    </p>
+                  </div>
+                  <a
+                    href={layer.url}
+                    download={`layer_${index + 1}_${layer.label}.png`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="absolute top-2 right-2 w-8 h-8 bg-[#c9a227]/90 text-[#0a0a0c] text-[12px] rounded flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                  >
+                    ↓
+                  </a>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="aspect-video border border-dashed border-[#18171a] flex items-center justify-center">
+              <p className="text-[11px] text-[#3d3a38] tracking-wider">
+                {previewUrl ? "Click detect to decompose" : "Upload an image to begin"}
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -716,10 +958,126 @@ function LayersPanel() {
 // ============================================================================
 
 function DepthPanel() {
+  const { depth, setDepth } = useAppStore();
+  const { imageUrl, previewUrl, result, error } = depth;
+  const [isLoading, setIsLoading] = useState(false);
+
+  const handleUpload = (filePath: string, base64: string, mimeType: string) => {
+    const dataUrl = `data:${mimeType};base64,${base64}`;
+    setDepth({ imageUrl: filePath, previewUrl: dataUrl, result: null, error: null });
+  };
+
+  const handleEstimate = async () => {
+    if (!imageUrl) return;
+    setIsLoading(true);
+    setDepth({ error: null, result: null });
+
+    try {
+      const response = await invoke<{
+        success: boolean;
+        depth_map_url?: string;
+        depth_map_base64?: string;
+        error?: string;
+      }>("estimate_depth", {
+        image_path: imageUrl, // Pass file path for local CoreML binary
+      });
+
+      if (response.success && response.depth_map_base64) {
+        setDepth({ result: response.depth_map_base64 });
+      } else {
+        setDepth({ error: response.error || "Depth estimation failed" });
+      }
+    } catch (err) {
+      setDepth({ error: err instanceof Error ? err.message : "An error occurred" });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   return (
-    <div className="text-center py-20">
-      <SectionTitle>Depth Estimation</SectionTitle>
-      <p className="text-[11px] text-[#5a5550]">Generate depth maps using local Depth Anything 3 (CoreML).</p>
+    <div className="grid lg:grid-cols-2 gap-20">
+      {/* Input Side */}
+      <div className="space-y-10">
+        <SectionTitle>Depth Estimation</SectionTitle>
+        <p className="text-[11px] text-[#5a5550] -mt-6">
+          Local Depth Anything 3 (CoreML) — runs entirely on your Mac
+        </p>
+
+        {/* Image Upload */}
+        <div>
+          <FieldLabel>Source Image</FieldLabel>
+          <UploadButton
+            label={previewUrl ? "Change Image" : "Upload Image"}
+            accept="image"
+            onUpload={handleUpload}
+          />
+          {previewUrl && (
+            <div className="mt-4 relative">
+              <img
+                src={previewUrl}
+                alt="Source"
+                className="w-full aspect-square object-cover border border-[#18171a]"
+              />
+              <button
+                onClick={() => setDepth({ imageUrl: "", previewUrl: null, result: null })}
+                className="absolute top-2 right-2 w-6 h-6 bg-red-500/80 text-white text-[12px] rounded flex items-center justify-center"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+        </div>
+
+        <ActionButton onClick={handleEstimate} disabled={!imageUrl} loading={isLoading}>
+          Estimate Depth
+        </ActionButton>
+
+        {error && <ErrorDisplay message={error} />}
+      </div>
+
+      {/* Output Side */}
+      <div className="space-y-6">
+        <SectionTitle>Depth Map</SectionTitle>
+        {result ? (
+          <div className="relative">
+            <img
+              src={result}
+              alt="Depth Map"
+              className="w-full aspect-square object-cover border border-[#18171a]"
+            />
+            <a
+              href={result}
+              download="depth_map.png"
+              className="absolute bottom-4 right-4 px-4 py-2 bg-[#c9a227]/90 text-[#0a0a0c] text-[10px] tracking-[0.2em] uppercase"
+            >
+              Download
+            </a>
+          </div>
+        ) : (
+          <div className="aspect-square border border-dashed border-[#18171a] flex items-center justify-center">
+            <p className="text-[11px] text-[#3d3a38] tracking-wider">
+              {previewUrl ? "Ready to estimate depth" : "Upload an image to begin"}
+            </p>
+          </div>
+        )}
+
+        {/* Side by Side Comparison */}
+        {previewUrl && result && (
+          <div className="mt-6">
+            <FieldLabel>Comparison</FieldLabel>
+            <div className="grid grid-cols-2 gap-2 mt-2">
+              <div>
+                <img src={previewUrl} alt="Original" className="w-full aspect-square object-cover border border-[#18171a]" />
+                <p className="text-[9px] text-[#5a5550] text-center mt-1 uppercase tracking-wider">Original</p>
+              </div>
+              <div>
+                <img src={result} alt="Depth" className="w-full aspect-square object-cover border border-[#18171a]" />
+                <p className="text-[9px] text-[#5a5550] text-center mt-1 uppercase tracking-wider">Depth</p>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -729,10 +1087,170 @@ function DepthPanel() {
 // ============================================================================
 
 function SplatPanel() {
+  const { splat, setSplat } = useAppStore();
+  const { imageUrl, previewUrl, plyBase64, fileSizeMB, error } = splat;
+  const [isLoading, setIsLoading] = useState(false);
+
+  const handleUpload = (filePath: string, base64: string, mimeType: string) => {
+    const dataUrl = `data:${mimeType};base64,${base64}`;
+    setSplat({ imageUrl: filePath, previewUrl: dataUrl, plyBase64: null, plyUrl: null, fileSizeMB: null, error: null });
+  };
+
+  const handleGenerate = async () => {
+    if (!imageUrl) return;
+    setIsLoading(true);
+    setSplat({ error: null, plyBase64: null, plyUrl: null, fileSizeMB: null });
+
+    try {
+      const response = await invoke<{
+        success: boolean;
+        ply_url?: string;
+        ply_base64?: string;
+        file_size_mb?: number;
+        error?: string;
+      }>("generate_splat", {
+        image_path: imageUrl, // Pass file path for local ML-SHARP
+      });
+
+      if (response.success && response.ply_base64) {
+        setSplat({
+          plyBase64: response.ply_base64,
+          plyUrl: response.ply_url || null,
+          fileSizeMB: response.file_size_mb || null,
+        });
+      } else {
+        setSplat({ error: response.error || "Splat generation failed" });
+      }
+    } catch (err) {
+      setSplat({ error: err instanceof Error ? err.message : "An error occurred" });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDownload = () => {
+    if (!plyBase64) return;
+    // PLY base64 should be raw base64 without data: prefix
+    const blob = new Blob([Uint8Array.from(atob(plyBase64), c => c.charCodeAt(0))], { type: "application/x-ply" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "gaussian_splat.ply";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <div className="text-center py-20">
-      <SectionTitle>3D Gaussian Splatting</SectionTitle>
-      <p className="text-[11px] text-[#5a5550]">Convert images to 3D Gaussian Splats using ML-SHARP.</p>
+    <div className="grid lg:grid-cols-2 gap-20">
+      {/* Input Side */}
+      <div className="space-y-10">
+        <SectionTitle>3D Gaussian Splatting</SectionTitle>
+        <p className="text-[11px] text-[#5a5550] -mt-6">
+          Local ML-SHARP — generates PLY splats on your Mac
+        </p>
+
+        {/* Image Upload */}
+        <div>
+          <FieldLabel>Source Image</FieldLabel>
+          <UploadButton
+            label={previewUrl ? "Change Image" : "Upload Image"}
+            accept="image"
+            onUpload={handleUpload}
+          />
+          {previewUrl && (
+            <div className="mt-4 relative">
+              <img
+                src={previewUrl}
+                alt="Source"
+                className="w-full aspect-square object-cover border border-[#18171a]"
+              />
+              <button
+                onClick={() => setSplat({ imageUrl: "", previewUrl: null, plyBase64: null, plyUrl: null, fileSizeMB: null })}
+                className="absolute top-2 right-2 w-6 h-6 bg-red-500/80 text-white text-[12px] rounded flex items-center justify-center"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+        </div>
+
+        <ActionButton onClick={handleGenerate} disabled={!imageUrl} loading={isLoading}>
+          Generate 3D Splat
+        </ActionButton>
+
+        {error && <ErrorDisplay message={error} />}
+      </div>
+
+      {/* Output Side */}
+      <div className="space-y-6">
+        <SectionTitle>Generated Splat</SectionTitle>
+        {plyBase64 ? (
+          <div className="space-y-6">
+            {/* Success Card */}
+            <div className="border border-[#c9a227]/30 bg-[#c9a227]/5 p-6">
+              <div className="flex items-center gap-4 mb-4">
+                <div className="w-12 h-12 border border-[#c9a227]/50 flex items-center justify-center">
+                  <span className="text-2xl">🎮</span>
+                </div>
+                <div>
+                  <h3 className="text-[13px] text-[#c9a227] tracking-wider">PLY File Ready</h3>
+                  <p className="text-[10px] text-[#5a5550]">3D Gaussian Splat generated successfully</p>
+                </div>
+              </div>
+
+              {/* File Stats */}
+              <div className="grid grid-cols-2 gap-4 mb-6">
+                <div className="bg-[#0a0a0c] p-3 border border-[#18171a]">
+                  <p className="text-[9px] text-[#5a5550] uppercase tracking-wider mb-1">File Size</p>
+                  <p className="text-[14px] text-[#c9a227]">
+                    {fileSizeMB ? `${fileSizeMB.toFixed(2)} MB` : "—"}
+                  </p>
+                </div>
+                <div className="bg-[#0a0a0c] p-3 border border-[#18171a]">
+                  <p className="text-[9px] text-[#5a5550] uppercase tracking-wider mb-1">Format</p>
+                  <p className="text-[14px] text-[#c9a227]">PLY (Polygon)</p>
+                </div>
+              </div>
+
+              {/* Download Button */}
+              <button
+                onClick={handleDownload}
+                className="w-full py-3 bg-[#c9a227] text-[#0a0a0c] text-[11px] tracking-[0.3em] uppercase font-medium hover:bg-[#d4b23a] transition-colors"
+              >
+                Download PLY File
+              </button>
+            </div>
+
+            {/* Usage Instructions */}
+            <div className="border border-[#18171a] p-4 bg-[#08080a]">
+              <p className="text-[10px] text-[#5a5550] tracking-wider uppercase mb-2">How to View</p>
+              <ul className="text-[10px] text-[#7a7570] space-y-1">
+                <li>• Open in Blender with Gaussian Splat addon</li>
+                <li>• Use SuperSplat online viewer</li>
+                <li>• Import into Unity/Unreal with splat plugin</li>
+                <li>• View with any PLY-compatible 3D software</li>
+              </ul>
+            </div>
+
+            {/* Source Preview */}
+            {previewUrl && (
+              <div>
+                <p className="text-[9px] text-[#5a5550] uppercase tracking-wider mb-2">Source Image</p>
+                <img src={previewUrl} alt="Source" className="w-32 aspect-square object-cover border border-[#18171a]" />
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="aspect-square border border-dashed border-[#18171a] flex flex-col items-center justify-center gap-4">
+            <div className="w-16 h-16 border border-[#18171a] flex items-center justify-center">
+              <span className="text-3xl opacity-30">🎮</span>
+            </div>
+            <p className="text-[11px] text-[#3d3a38] tracking-wider">
+              {previewUrl ? "Ready to generate 3D splat" : "Upload an image to begin"}
+            </p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -742,10 +1260,200 @@ function SplatPanel() {
 // ============================================================================
 
 function MusicPanel() {
+  const { music, setMusic } = useAppStore();
+  const { prompt, lyrics, duration, mode, result, error } = music;
+  const [isLoading, setIsLoading] = useState(false);
+  const audioRef = useRef<HTMLAudioElement>(null);
+
+  const handleGenerate = async () => {
+    if (!prompt.trim()) return;
+    setIsLoading(true);
+    setMusic({ error: null, result: null });
+
+    try {
+      const response = await invoke<{ success: boolean; audio_url?: string; error?: string }>("generate_music", {
+        prompt,
+        lyrics: mode === "lyrics" ? lyrics : null,
+        duration,
+      });
+
+      if (response.success && response.audio_url) {
+        setMusic({ result: response.audio_url });
+      } else {
+        setMusic({ error: response.error || "Music generation failed" });
+      }
+    } catch (err) {
+      setMusic({ error: err instanceof Error ? err.message : "An error occurred" });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDownload = () => {
+    if (!result) return;
+    const a = document.createElement("a");
+    a.href = result;
+    a.download = `generated_music_${duration}s.mp3`;
+    a.click();
+  };
+
   return (
-    <div className="text-center py-20">
-      <SectionTitle>Music Generation</SectionTitle>
-      <p className="text-[11px] text-[#5a5550]">Generate music with ElevenLabs Music API.</p>
+    <div className="grid lg:grid-cols-[1fr,1.2fr] gap-20">
+      <div className="space-y-10">
+        <SectionTitle>Music Generation</SectionTitle>
+        <p className="text-[11px] text-[#5a5550] -mt-6">
+          ElevenLabs Music API — AI-powered music creation
+        </p>
+
+        {/* Mode Toggle */}
+        <div>
+          <FieldLabel>Generation Mode</FieldLabel>
+          <div className="flex gap-2 mt-2">
+            <button
+              onClick={() => setMusic({ mode: "simple" })}
+              className={`flex-1 py-2 text-[10px] tracking-[0.2em] uppercase border ${
+                mode === "simple"
+                  ? "border-[#c9a227] text-[#c9a227] bg-[#c9a227]/10"
+                  : "border-[#18171a] text-[#5a5550] hover:border-[#3d3a38]"
+              }`}
+            >
+              Simple
+            </button>
+            <button
+              onClick={() => setMusic({ mode: "lyrics" })}
+              className={`flex-1 py-2 text-[10px] tracking-[0.2em] uppercase border ${
+                mode === "lyrics"
+                  ? "border-[#c9a227] text-[#c9a227] bg-[#c9a227]/10"
+                  : "border-[#18171a] text-[#5a5550] hover:border-[#3d3a38]"
+              }`}
+            >
+              With Lyrics
+            </button>
+          </div>
+        </div>
+
+        {/* Prompt */}
+        <div>
+          <FieldLabel>Music Description</FieldLabel>
+          <textarea
+            value={prompt}
+            onChange={(e) => setMusic({ prompt: e.target.value })}
+            placeholder="Describe the music you want... e.g., 'upbeat electronic dance track with synth leads'"
+            className="w-full h-24 bg-[#0c0c0e] border border-[#18171a] px-4 py-3 text-[12px] leading-relaxed text-[#b0a890] placeholder-[#3d3a38] focus:outline-none focus:border-[#c9a227]/30 resize-none"
+          />
+        </div>
+
+        {/* Lyrics (conditional) */}
+        {mode === "lyrics" && (
+          <div>
+            <FieldLabel>Lyrics</FieldLabel>
+            <textarea
+              value={lyrics}
+              onChange={(e) => setMusic({ lyrics: e.target.value })}
+              placeholder="Enter your song lyrics here..."
+              className="w-full h-32 bg-[#0c0c0e] border border-[#18171a] px-4 py-3 text-[12px] leading-relaxed text-[#b0a890] placeholder-[#3d3a38] focus:outline-none focus:border-[#c9a227]/30 resize-none font-mono"
+            />
+          </div>
+        )}
+
+        {/* Duration */}
+        <div>
+          <div className="flex justify-between text-[10px] text-[#5a5550] mb-2">
+            <FieldLabel>Duration</FieldLabel>
+            <span className="text-[#c9a227]">{duration} seconds</span>
+          </div>
+          <input
+            type="range"
+            min="15"
+            max="120"
+            step="5"
+            value={duration}
+            onChange={(e) => setMusic({ duration: Number(e.target.value) })}
+            className="w-full"
+          />
+          <div className="flex justify-between text-[9px] text-[#3d3a38] mt-1">
+            <span>15s</span>
+            <span>120s</span>
+          </div>
+        </div>
+
+        <ActionButton onClick={handleGenerate} disabled={!prompt.trim()} loading={isLoading}>
+          Generate Music
+        </ActionButton>
+
+        {error && <ErrorDisplay message={error} />}
+      </div>
+
+      {/* Result Side */}
+      <div className="space-y-6">
+        <SectionTitle>Generated Track</SectionTitle>
+        {result ? (
+          <div className="space-y-6">
+            {/* Audio Player Card */}
+            <div className="border border-[#c9a227]/30 bg-[#c9a227]/5 p-6">
+              <div className="flex items-center gap-4 mb-6">
+                <div className="w-16 h-16 border border-[#c9a227]/50 flex items-center justify-center bg-[#0a0a0c]">
+                  <span className="text-2xl">🎵</span>
+                </div>
+                <div className="flex-1">
+                  <h3 className="text-[13px] text-[#c9a227] tracking-wider mb-1">Track Ready</h3>
+                  <p className="text-[10px] text-[#5a5550] line-clamp-2">{prompt}</p>
+                </div>
+              </div>
+
+              {/* Custom Audio Player */}
+              <audio
+                ref={audioRef}
+                src={result}
+                controls
+                className="w-full mb-4"
+                style={{ filter: "sepia(0.3) hue-rotate(10deg)" }}
+              />
+
+              {/* Track Info */}
+              <div className="grid grid-cols-2 gap-4 mb-4">
+                <div className="bg-[#0a0a0c] p-3 border border-[#18171a]">
+                  <p className="text-[9px] text-[#5a5550] uppercase tracking-wider mb-1">Duration</p>
+                  <p className="text-[14px] text-[#c9a227]">{duration}s</p>
+                </div>
+                <div className="bg-[#0a0a0c] p-3 border border-[#18171a]">
+                  <p className="text-[9px] text-[#5a5550] uppercase tracking-wider mb-1">Mode</p>
+                  <p className="text-[14px] text-[#c9a227] capitalize">{mode}</p>
+                </div>
+              </div>
+
+              {/* Download Button */}
+              <button
+                onClick={handleDownload}
+                className="w-full py-3 bg-[#c9a227] text-[#0a0a0c] text-[11px] tracking-[0.3em] uppercase font-medium hover:bg-[#d4b23a] transition-colors"
+              >
+                Download Audio
+              </button>
+            </div>
+
+            {/* Prompt Display */}
+            <div className="border border-[#18171a] p-4 bg-[#08080a]">
+              <p className="text-[10px] text-[#5a5550] tracking-wider uppercase mb-2">Prompt Used</p>
+              <p className="text-[11px] text-[#7a7570]">{prompt}</p>
+              {mode === "lyrics" && lyrics && (
+                <>
+                  <p className="text-[10px] text-[#5a5550] tracking-wider uppercase mt-4 mb-2">Lyrics</p>
+                  <p className="text-[11px] text-[#7a7570] whitespace-pre-wrap font-mono">{lyrics}</p>
+                </>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="aspect-video border border-dashed border-[#18171a] flex flex-col items-center justify-center gap-4">
+            <div className="w-16 h-16 border border-[#18171a] flex items-center justify-center">
+              <span className="text-3xl opacity-30">🎵</span>
+            </div>
+            <p className="text-[11px] text-[#3d3a38] tracking-wider">
+              Describe your music to generate
+            </p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -780,10 +1488,10 @@ function VideoPanel() {
         band_energy?: Record<string, number[]>;
         error?: string;
       }>("analyze_audio_advanced", {
-        audioBase64: wan.audioReactivity.audioBase64,
-        useSamAudio: true,
-        useHpss: true,
-        useChromagram: true,
+        audio_base64: wan.audioReactivity.audioBase64,
+        use_sam_audio: true,
+        use_hpss: true,
+        use_chromagram: true,
       });
 
       if (response.success) {
@@ -860,23 +1568,15 @@ function VideoPanel() {
         {
           model: wan.model,
           prompt: wan.prompt,
-          negativePrompt: wan.negativePrompt || null,
-          imagePath: wan.imageUrl || null,
-          controlImagePath: wan.controlImageUrl || null,
-          controlType: wan.controlType || null,
+          negative_prompt: wan.negativePrompt || null,
+          image_path: wan.imageUrl || null,
+          control_image_path: wan.controlImageUrl || null,
+          control_type: wan.controlType || null,
           resolution: wan.resolution,
-          frameCount: wan.frameCount,
+          frame_count: wan.frameCount,
           steps: wan.samplingSteps,
-          guidanceScale: wan.guidanceScale,
+          guidance_scale: wan.guidanceScale,
           seed: wan.seed,
-          audioReactivity: wan.audioReactivity.enabled ? {
-            beats: wan.audioReactivity.beatTimestamps,
-            bpm: wan.audioReactivity.bpm,
-            strength: wan.audioReactivity.reactivityStrength,
-            mappings: wan.audioReactiveMappings,
-            harmonicAmplitude: wan.audioAnalysis?.harmonicAmplitude || [],
-            percussiveAmplitude: wan.audioAnalysis?.percussiveAmplitude || [],
-          } : null,
         }
       );
 
@@ -1482,8 +2182,8 @@ function DynamicsPanel() {
         sample_rate?: number;
         error?: string;
       }>("analyze_envelope", {
-        audioBase64: envelope.audioBase64,
-        targetFps: envelope.targetFps,
+        audio_base64: envelope.audioBase64,
+        target_fps: envelope.targetFps,
       });
 
       if (response.success) {
@@ -1724,8 +2424,8 @@ function DynamicsPanel() {
         tracks?: Array<{ label: string; envelope: number[]; color: string; audio_base64?: string }>;
         error?: string;
       }>("separate_audio_sources", {
-        audioBase64: envelope.audioBase64,
-        targetFps: envelope.targetFps,
+        audio_base64: envelope.audioBase64,
+        target_fps: envelope.targetFps,
       });
 
       if (response.success) {
@@ -1789,8 +2489,8 @@ function DynamicsPanel() {
           num_frames?: number;
           error?: string;
         }>("analyze_audio_dynamics", {
-          audioBase64: envelope.audioBase64,
-          targetFps: envelope.targetFps,
+          audio_base64: envelope.audioBase64,
+          target_fps: envelope.targetFps,
         }),
         invoke<{
           success: boolean;
@@ -1799,8 +2499,8 @@ function DynamicsPanel() {
           tracks?: Array<{ label: string; envelope: number[]; color: string; audio_base64?: string }>;
           error?: string;
         }>("separate_audio_sources", {
-          audioBase64: envelope.audioBase64,
-          targetFps: envelope.targetFps,
+          audio_base64: envelope.audioBase64,
+          target_fps: envelope.targetFps,
         }),
       ]);
 
