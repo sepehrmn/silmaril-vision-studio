@@ -17,15 +17,14 @@ use uuid::Uuid;
 /// Generate an image using FAL.ai GPT Image 1.5
 #[tauri::command]
 pub async fn generate_image(
-    state: State<'_, AppState>,
+    _state: State<'_, AppState>,
     prompt: String,
     image_size: String,
     quality: String,
 ) -> Result<ImageGenerationResult, String> {
     tracing::info!("Generating image: {}", prompt);
 
-    // Call FAL.ai API via Python script
-    let output_path = state.output_dir.join(format!("gen_{}.png", Uuid::new_v4()));
+    // FAL.ai returns URLs directly, no local output needed
 
     let result = Command::new("python3")
         .args([
@@ -76,7 +75,7 @@ if result.get('images'):
 /// Edit an image using FAL.ai GPT Image 1.5 Edit
 #[tauri::command]
 pub async fn edit_image(
-    state: State<'_, AppState>,
+    _state: State<'_, AppState>,
     prompt: String,
     image_url: String,
     quality: String,
@@ -131,7 +130,7 @@ if result.get('images'):
 /// Detect layers in an image
 #[tauri::command]
 pub async fn detect_layers(
-    state: State<'_, AppState>,
+    _state: State<'_, AppState>,
     image_url: String,
     num_layers: u32,
 ) -> Result<LayerDetectionResult, String> {
@@ -597,7 +596,7 @@ else:
 /// Analyze audio for beats and amplitude
 #[tauri::command]
 pub async fn analyze_audio(
-    state: State<'_, AppState>,
+    _state: State<'_, AppState>,
     audio_path: String,
 ) -> Result<AudioAnalysisResult, String> {
     tracing::info!("Analyzing audio: {}", audio_path);
@@ -1266,7 +1265,7 @@ pub async fn generate_kandinsky_image(
         .output_dir
         .join(format!("kandinsky_{}.png", Uuid::new_v4()));
 
-    let mut args = vec![
+    let args = vec![
         "run".to_string(),
         "-n".to_string(),
         "kandinsky".to_string(),
@@ -1347,18 +1346,17 @@ print("OK")
 /// Generate video using Kandinsky 5 Video (if available)
 #[tauri::command]
 pub async fn generate_kandinsky_video(
-    state: State<'_, AppState>,
+    _state: State<'_, AppState>,
     prompt: String,
-    negative_prompt: Option<String>,
-    width: u32,
-    height: u32,
-    frames: u32,
-    steps: u32,
+    _negative_prompt: Option<String>,
+    _width: u32,
+    _height: u32,
+    _frames: u32,
+    _steps: u32,
 ) -> Result<VideoGenerationResult, String> {
-    tracing::info!("Generating Kandinsky 5 video: {}", prompt);
+    tracing::info!("Kandinsky 5 video requested: {}", prompt);
 
-    // Note: Kandinsky 5 Video may require specific setup
-    // This is a placeholder for when MPS-compatible version is available
+    // Kandinsky 5 Video requires specific MPS-compatible setup not yet available
     Err("Kandinsky 5 Video is not yet available for MPS. Use Wan 2.1/2.2 for video generation.".to_string())
 }
 
@@ -1415,7 +1413,7 @@ pub async fn get_system_info() -> Result<SystemInfo, String> {
 
 /// List available models
 #[tauri::command]
-pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelInfo>, String> {
+pub async fn list_models(_state: State<'_, AppState>) -> Result<Vec<ModelInfo>, String> {
     let models_dir = PathBuf::from("/Users/torusprime/Development/wan22-mac/models");
 
     let mut models = Vec::new();

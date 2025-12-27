@@ -686,7 +686,7 @@ function GeneratePanel() {
 }
 
 // ============================================================================
-// Edit Panel (Placeholder)
+// Edit Panel - FAL.ai GPT Image 1.5 Edit
 // ============================================================================
 
 function EditPanel() {
@@ -816,7 +816,7 @@ function EditPanel() {
 }
 
 // ============================================================================
-// Layers Panel (Placeholder)
+// Layers Panel - Qwen Image Layered via FAL.ai
 // ============================================================================
 
 function LayersPanel() {
@@ -954,7 +954,7 @@ function LayersPanel() {
 }
 
 // ============================================================================
-// Depth Panel (Placeholder)
+// Depth Panel - Depth Anything 3 CoreML
 // ============================================================================
 
 function DepthPanel() {
@@ -1083,7 +1083,7 @@ function DepthPanel() {
 }
 
 // ============================================================================
-// Splat Panel (Placeholder)
+// Splat Panel - ML-SHARP 3D Gaussian Splatting
 // ============================================================================
 
 function SplatPanel() {
@@ -1130,8 +1130,9 @@ function SplatPanel() {
 
   const handleDownload = () => {
     if (!plyBase64) return;
-    // PLY base64 should be raw base64 without data: prefix
-    const blob = new Blob([Uint8Array.from(atob(plyBase64), c => c.charCodeAt(0))], { type: "application/x-ply" });
+    // Handle both data URI format and raw base64
+    const base64Data = plyBase64.includes(",") ? plyBase64.split(",")[1] : plyBase64;
+    const blob = new Blob([Uint8Array.from(atob(base64Data), c => c.charCodeAt(0))], { type: "application/x-ply" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -1189,8 +1190,10 @@ function SplatPanel() {
             {/* Success Card */}
             <div className="border border-[#c9a227]/30 bg-[#c9a227]/5 p-6">
               <div className="flex items-center gap-4 mb-4">
-                <div className="w-12 h-12 border border-[#c9a227]/50 flex items-center justify-center">
-                  <span className="text-2xl">🎮</span>
+                <div className="w-12 h-12 border border-[#c9a227]/50 flex items-center justify-center bg-[#0a0a0c]">
+                  <svg className="w-6 h-6 text-[#c9a227]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                  </svg>
                 </div>
                 <div>
                   <h3 className="text-[13px] text-[#c9a227] tracking-wider">PLY File Ready</h3>
@@ -1243,7 +1246,9 @@ function SplatPanel() {
         ) : (
           <div className="aspect-square border border-dashed border-[#18171a] flex flex-col items-center justify-center gap-4">
             <div className="w-16 h-16 border border-[#18171a] flex items-center justify-center">
-              <span className="text-3xl opacity-30">🎮</span>
+              <svg className="w-8 h-8 text-[#3d3a38]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+              </svg>
             </div>
             <p className="text-[11px] text-[#3d3a38] tracking-wider">
               {previewUrl ? "Ready to generate 3D splat" : "Upload an image to begin"}
@@ -1256,7 +1261,7 @@ function SplatPanel() {
 }
 
 // ============================================================================
-// Music Panel (Placeholder)
+// Music Panel - ElevenLabs Music Generation
 // ============================================================================
 
 function MusicPanel() {
@@ -1393,7 +1398,9 @@ function MusicPanel() {
             <div className="border border-[#c9a227]/30 bg-[#c9a227]/5 p-6">
               <div className="flex items-center gap-4 mb-6">
                 <div className="w-16 h-16 border border-[#c9a227]/50 flex items-center justify-center bg-[#0a0a0c]">
-                  <span className="text-2xl">🎵</span>
+                  <svg className="w-8 h-8 text-[#c9a227]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
+                  </svg>
                 </div>
                 <div className="flex-1">
                   <h3 className="text-[13px] text-[#c9a227] tracking-wider mb-1">Track Ready</h3>
@@ -1446,7 +1453,9 @@ function MusicPanel() {
         ) : (
           <div className="aspect-video border border-dashed border-[#18171a] flex flex-col items-center justify-center gap-4">
             <div className="w-16 h-16 border border-[#18171a] flex items-center justify-center">
-              <span className="text-3xl opacity-30">🎵</span>
+              <svg className="w-8 h-8 text-[#3d3a38]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
+              </svg>
             </div>
             <p className="text-[11px] text-[#3d3a38] tracking-wider">
               Describe your music to generate

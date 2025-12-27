@@ -1,4 +1,8 @@
 //! Utility functions for Silmaril Vision Studio
+//!
+//! These helpers may be used in future features.
+
+#![allow(dead_code)]
 
 use std::path::Path;
 use std::fs;
