@@ -207,10 +207,34 @@ export function UploadButton({
 
 export function ErrorDisplay({ message }: { message: string }) {
   return (
-    <div className="border border-red-900/40 bg-red-950/20 p-4">
-      <p className="text-[10px] tracking-[0.2em] uppercase text-red-400">
+    <div className="border border-red-900/40 bg-red-950/20 p-4 max-h-48 overflow-y-auto">
+      <p className="text-[9px] tracking-[0.15em] uppercase text-red-500 mb-2 font-medium">Error</p>
+      <p className="text-[11px] text-red-400 font-mono whitespace-pre-wrap break-all leading-relaxed">
         {message}
       </p>
     </div>
   );
+}
+
+// Helper to extract error message from various error types
+export function getErrorMessage(err: unknown): string {
+  if (typeof err === "string") {
+    return err;
+  }
+  if (err instanceof Error) {
+    return err.message;
+  }
+  if (typeof err === "object" && err !== null) {
+    // Tauri sometimes returns { message: string } or similar
+    if ("message" in err && typeof (err as { message: unknown }).message === "string") {
+      return (err as { message: string }).message;
+    }
+    // Try to stringify the object
+    try {
+      return JSON.stringify(err, null, 2);
+    } catch {
+      return String(err);
+    }
+  }
+  return "An unknown error occurred";
 }

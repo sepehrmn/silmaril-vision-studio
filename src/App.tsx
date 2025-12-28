@@ -8,6 +8,7 @@ import {
   ActionButton,
   UploadButton,
   ErrorDisplay,
+  getErrorMessage,
 } from "./components/common";
 
 // ============================================================================
@@ -979,16 +980,18 @@ function DepthPanel() {
         depth_map_base64?: string;
         error?: string;
       }>("estimate_depth", {
-        image_path: imageUrl, // Pass file path for local CoreML binary
+        imagePath: imageUrl, // Pass file path for local CoreML binary
       });
 
       if (response.success && response.depth_map_base64) {
         setDepth({ result: response.depth_map_base64 });
       } else {
-        setDepth({ error: response.error || "Depth estimation failed" });
+        setDepth({ error: response.error || "Depth estimation failed - no error details provided" });
       }
     } catch (err) {
-      setDepth({ error: err instanceof Error ? err.message : "An error occurred" });
+      const errorMsg = getErrorMessage(err);
+      console.error("Depth estimation error:", err);
+      setDepth({ error: `Depth estimation failed: ${errorMsg}` });
     } finally {
       setIsLoading(false);
     }
@@ -1109,7 +1112,7 @@ function SplatPanel() {
         file_size_mb?: number;
         error?: string;
       }>("generate_splat", {
-        image_path: imageUrl, // Pass file path for local ML-SHARP
+        imagePath: imageUrl, // Pass file path for local ML-SHARP
       });
 
       if (response.success && response.ply_base64) {
@@ -1119,10 +1122,12 @@ function SplatPanel() {
           fileSizeMB: response.file_size_mb || null,
         });
       } else {
-        setSplat({ error: response.error || "Splat generation failed" });
+        setSplat({ error: response.error || "Splat generation failed - no error details provided" });
       }
     } catch (err) {
-      setSplat({ error: err instanceof Error ? err.message : "An error occurred" });
+      const errorMsg = getErrorMessage(err);
+      console.error("Splat generation error:", err);
+      setSplat({ error: `Splat generation failed: ${errorMsg}` });
     } finally {
       setIsLoading(false);
     }

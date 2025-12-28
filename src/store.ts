@@ -24,6 +24,7 @@ interface GeneratePanelState {
   quality: string;
   result: string | null;
   error: string | null;
+  isLoading: boolean;
 }
 
 interface EditPanelState {
@@ -33,6 +34,7 @@ interface EditPanelState {
   quality: string;
   result: string | null;
   error: string | null;
+  isLoading: boolean;
 }
 
 interface LayersPanelState {
@@ -41,6 +43,7 @@ interface LayersPanelState {
   numLayers: number;
   result: Array<{ url: string; label: string }> | null;
   error: string | null;
+  isLoading: boolean;
 }
 
 interface DepthPanelState {
@@ -48,6 +51,7 @@ interface DepthPanelState {
   previewUrl: string | null;
   result: string | null;
   error: string | null;
+  isLoading: boolean;
 }
 
 export interface TextPlacement {
@@ -71,6 +75,7 @@ interface SplatPanelState {
   fileSizeMB: number | null;
   textPlacements: TextPlacement[];
   error: string | null;
+  isLoading: boolean;
 }
 
 interface MusicPanelState {
@@ -80,6 +85,7 @@ interface MusicPanelState {
   mode: "simple" | "lyrics";
   result: string | null;
   error: string | null;
+  isLoading: boolean;
 }
 
 interface LyricVideoPanelState {
@@ -490,6 +496,7 @@ export const useAppStore = create<AppState>((set) => ({
     quality: "hd",
     result: null,
     error: null,
+    isLoading: false,
   },
   setGenerate: (state) => set((prev) => ({ generate: { ...prev.generate, ...state } })),
 
@@ -500,6 +507,7 @@ export const useAppStore = create<AppState>((set) => ({
     quality: "hd",
     result: null,
     error: null,
+    isLoading: false,
   },
   setEdit: (state) => set((prev) => ({ edit: { ...prev.edit, ...state } })),
 
@@ -509,6 +517,7 @@ export const useAppStore = create<AppState>((set) => ({
     numLayers: 4,
     result: null,
     error: null,
+    isLoading: false,
   },
   setLayers: (state) => set((prev) => ({ layers: { ...prev.layers, ...state } })),
 
@@ -517,6 +526,7 @@ export const useAppStore = create<AppState>((set) => ({
     previewUrl: null,
     result: null,
     error: null,
+    isLoading: false,
   },
   setDepth: (state) => set((prev) => ({ depth: { ...prev.depth, ...state } })),
 
@@ -528,6 +538,7 @@ export const useAppStore = create<AppState>((set) => ({
     fileSizeMB: null,
     textPlacements: [],
     error: null,
+    isLoading: false,
   },
   setSplat: (state) => set((prev) => ({ splat: { ...prev.splat, ...state } })),
 
@@ -538,6 +549,7 @@ export const useAppStore = create<AppState>((set) => ({
     mode: "simple",
     result: null,
     error: null,
+    isLoading: false,
   },
   setMusic: (state) => set((prev) => ({ music: { ...prev.music, ...state } })),
 

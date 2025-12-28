@@ -220,6 +220,26 @@ pub async fn estimate_depth(
     let backbone = format!("{}/Models/compiled/da3_backbone_giant_official.mlmodelc", da3_dir);
     let head = format!("{}/Models/compiled/dualdpt_giant_da3.mlmodelc", da3_dir);
 
+    // Verify CLI exists
+    if !std::path::Path::new(&da3_cli).exists() {
+        return Err(format!("DA3CoreML CLI not found at: {}. Please build DA3CoreML first.", da3_cli));
+    }
+
+    // Verify models exist
+    if !std::path::Path::new(&backbone).exists() {
+        return Err(format!("DA3 backbone model not found at: {}. Please ensure models are compiled.", backbone));
+    }
+    if !std::path::Path::new(&head).exists() {
+        return Err(format!("DA3 head model not found at: {}. Please ensure models are compiled.", head));
+    }
+
+    // Verify input image exists
+    if !std::path::Path::new(&image_path).exists() {
+        return Err(format!("Input image not found at: {}", image_path));
+    }
+
+    tracing::info!("Running DA3CoreML with backbone: {}, head: {}", backbone, head);
+
     // Run DA3CoreML inference
     let result = Command::new(&da3_cli)
         .args([
@@ -238,7 +258,7 @@ pub async fn estimate_depth(
         return Err(format!("Depth estimation failed: {}", stderr));
     }
 
-    // Find the output depth PNG (DA3CoreML outputs depth_{filename}.png)
+    // Find the output depth PNG (DA3CoreML outputs {basename}_depth.png)
     let depth_files: Vec<_> = fs::read_dir(&output_dir)
         .map_err(|e| format!("Failed to read output dir: {}", e))?
         .filter_map(|e| e.ok())
@@ -246,14 +266,29 @@ pub async fn estimate_depth(
             e.path()
                 .file_name()
                 .and_then(|n| n.to_str())
-                .map(|n| n.starts_with("depth_") && n.ends_with(".png"))
+                .map(|n| n.ends_with("_depth.png"))
                 .unwrap_or(false)
         })
         .collect();
 
-    let depth_file = depth_files
-        .first()
-        .ok_or("DA3CoreML did not produce a depth output")?;
+    if depth_files.is_empty() {
+        // List what files were actually created for debugging
+        let files_in_dir: Vec<_> = fs::read_dir(&output_dir)
+            .ok()
+            .map(|entries| {
+                entries
+                    .filter_map(|e| e.ok())
+                    .filter_map(|e| e.file_name().to_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        return Err(format!(
+            "DA3CoreML did not produce a depth output. Files in output dir: {:?}",
+            files_in_dir
+        ));
+    }
+
+    let depth_file = &depth_files[0];
 
     // Read depth image and convert to base64
     let depth_bytes = fs::read(depth_file.path())
@@ -276,6 +311,20 @@ pub async fn generate_splat(
 ) -> Result<SplatGenerationResult, String> {
     tracing::info!("Generating splat for: {}", image_path);
 
+    // Verify input image exists
+    if !std::path::Path::new(&image_path).exists() {
+        return Err(format!("Input image not found at: {}", image_path));
+    }
+
+    // Check if sharp CLI is available
+    let sharp_check = Command::new("which")
+        .arg("sharp")
+        .output();
+
+    if sharp_check.is_err() || !sharp_check.unwrap().status.success() {
+        return Err("ML-SHARP CLI 'sharp' not found. Install with: pip install -e /path/to/ml-sharp".to_string());
+    }
+
     // Create temp directories for input and output
     let job_id = Uuid::new_v4();
     let input_dir = state.temp_dir.join(format!("splat_in_{}", job_id));
@@ -294,6 +343,8 @@ pub async fn generate_splat(
     let input_copy = input_dir.join(&input_filename);
     fs::copy(&image_path, &input_copy)
         .map_err(|e| format!("Failed to copy input image: {}", e))?;
+
+    tracing::info!("Running ML-SHARP predict on: {}", input_dir.display());
 
     // Run ML-SHARP prediction
     // Uses MPS on Apple Silicon, model auto-downloads on first run
