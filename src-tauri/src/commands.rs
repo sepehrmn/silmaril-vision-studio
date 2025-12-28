@@ -202,7 +202,7 @@ print(json.dumps(result))
 // Depth & 3D Commands
 // ============================================================================
 
-/// Estimate depth using local Depth Anything 3 CoreML model
+/// Estimate depth using local DA3CoreML (Depth Anything 3 for Apple Silicon)
 #[tauri::command]
 pub async fn estimate_depth(
     state: State<'_, AppState>,
@@ -210,14 +210,25 @@ pub async fn estimate_depth(
 ) -> Result<DepthEstimationResult, String> {
     tracing::info!("Estimating depth for: {}", image_path);
 
-    let output_path = state.output_dir.join(format!("depth_{}.png", Uuid::new_v4()));
+    let output_dir = state.output_dir.join(format!("depth_{}", Uuid::new_v4()));
+    fs::create_dir_all(&output_dir)
+        .map_err(|e| format!("Failed to create output dir: {}", e))?;
 
-    // Run DA3CoreML
-    let result = Command::new("/Users/torusprime/Development/sepehrmn-github/DepthAnything3CoreML/.build/release/DA3CoreML")
+    // DA3CoreML paths
+    let da3_dir = "/Users/torusprime/Development/sep-gitjo/melkor/DA3coreml/coreml";
+    let da3_cli = format!("{}/.build/release/da3-coreml", da3_dir);
+    let backbone = format!("{}/Models/compiled/da3_backbone_giant_official.mlmodelc", da3_dir);
+    let head = format!("{}/Models/compiled/dualdpt_giant_da3.mlmodelc", da3_dir);
+
+    // Run DA3CoreML inference
+    let result = Command::new(&da3_cli)
         .args([
-            "--input", &image_path,
-            "--output", output_path.to_str().unwrap(),
-            "--model", "small",
+            "infer",
+            "--backbone", &backbone,
+            "--head", &head,
+            "--model-size", "giant",
+            "--output", output_dir.to_str().unwrap(),
+            &image_path,
         ])
         .output()
         .map_err(|e| format!("Failed to run DA3CoreML: {}", e))?;
@@ -227,20 +238,37 @@ pub async fn estimate_depth(
         return Err(format!("Depth estimation failed: {}", stderr));
     }
 
-    // Read output and convert to base64
-    let depth_bytes = fs::read(&output_path)
+    // Find the output depth PNG (DA3CoreML outputs depth_{filename}.png)
+    let depth_files: Vec<_> = fs::read_dir(&output_dir)
+        .map_err(|e| format!("Failed to read output dir: {}", e))?
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.path()
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.starts_with("depth_") && n.ends_with(".png"))
+                .unwrap_or(false)
+        })
+        .collect();
+
+    let depth_file = depth_files
+        .first()
+        .ok_or("DA3CoreML did not produce a depth output")?;
+
+    // Read depth image and convert to base64
+    let depth_bytes = fs::read(depth_file.path())
         .map_err(|e| format!("Failed to read depth map: {}", e))?;
     let depth_base64 = format!("data:image/png;base64,{}", BASE64.encode(&depth_bytes));
 
     Ok(DepthEstimationResult {
         success: true,
-        depth_map_url: Some(output_path.to_string_lossy().to_string()),
+        depth_map_url: Some(depth_file.path().to_string_lossy().to_string()),
         depth_map_base64: Some(depth_base64),
         error: None,
     })
 }
 
-/// Generate Gaussian splat using local ML-SHARP model
+/// Generate Gaussian splat using ML-SHARP (Apple's single-image to 3DGS)
 #[tauri::command]
 pub async fn generate_splat(
     state: State<'_, AppState>,
@@ -248,46 +276,72 @@ pub async fn generate_splat(
 ) -> Result<SplatGenerationResult, String> {
     tracing::info!("Generating splat for: {}", image_path);
 
-    let output_path = state.output_dir.join(format!("splat_{}.ply", Uuid::new_v4()));
+    // Create temp directories for input and output
+    let job_id = Uuid::new_v4();
+    let input_dir = state.temp_dir.join(format!("splat_in_{}", job_id));
+    let output_dir = state.temp_dir.join(format!("splat_out_{}", job_id));
 
-    // Run ML-SHARP via conda
-    let result = Command::new("conda")
+    fs::create_dir_all(&input_dir)
+        .map_err(|e| format!("Failed to create input dir: {}", e))?;
+    fs::create_dir_all(&output_dir)
+        .map_err(|e| format!("Failed to create output dir: {}", e))?;
+
+    // Copy input image to input directory (sharp expects a directory)
+    let input_filename = PathBuf::from(&image_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "input.jpg".to_string());
+    let input_copy = input_dir.join(&input_filename);
+    fs::copy(&image_path, &input_copy)
+        .map_err(|e| format!("Failed to copy input image: {}", e))?;
+
+    // Run ML-SHARP prediction
+    // Uses MPS on Apple Silicon, model auto-downloads on first run
+    let result = Command::new("sharp")
         .args([
-            "run", "-n", "sharp",
-            "python", "-c",
-            &format!(
-                r#"
-import sys
-sys.path.insert(0, '/Users/torusprime/Development/sepehrmn-github/ml-sharp')
-from sharp import SHARP
-import torch
-
-model = SHARP.from_pretrained()
-splat = model.generate('{}')
-splat.save('{}')
-print('OK')
-"#,
-                image_path.replace("'", r"\'"),
-                output_path.to_str().unwrap().replace("'", r"\'")
-            ),
+            "predict",
+            "-i", input_dir.to_str().unwrap(),
+            "-o", output_dir.to_str().unwrap(),
         ])
+        .env("PYTORCH_ENABLE_MPS_FALLBACK", "1")
         .output()
         .map_err(|e| format!("Failed to run ML-SHARP: {}", e))?;
 
     if !result.status.success() {
         let stderr = String::from_utf8_lossy(&result.stderr);
-        return Err(format!("Splat generation failed: {}", stderr));
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        return Err(format!("Splat generation failed: {} {}", stderr, stdout));
     }
 
+    // Find the output .ply file
+    let ply_files: Vec<_> = fs::read_dir(&output_dir)
+        .map_err(|e| format!("Failed to read output dir: {}", e))?
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.path()
+                .extension()
+                .map(|ext| ext == "ply")
+                .unwrap_or(false)
+        })
+        .collect();
+
+    let ply_file = ply_files
+        .first()
+        .ok_or("ML-SHARP did not produce a .ply output")?;
+
     // Read PLY file and convert to base64
-    let ply_bytes = fs::read(&output_path)
+    let ply_bytes = fs::read(ply_file.path())
         .map_err(|e| format!("Failed to read PLY: {}", e))?;
     let file_size_mb = ply_bytes.len() as f64 / (1024.0 * 1024.0);
     let ply_base64 = format!("data:application/octet-stream;base64,{}", BASE64.encode(&ply_bytes));
 
+    // Cleanup temp directories
+    let _ = fs::remove_dir_all(&input_dir);
+    // Keep output dir for now in case user wants to access the file directly
+
     Ok(SplatGenerationResult {
         success: true,
-        ply_url: Some(output_path.to_string_lossy().to_string()),
+        ply_url: Some(ply_file.path().to_string_lossy().to_string()),
         ply_base64: Some(ply_base64),
         file_size_mb: Some(file_size_mb),
         error: None,

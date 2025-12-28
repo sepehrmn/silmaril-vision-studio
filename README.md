@@ -2,6 +2,70 @@
 
 A Tauri desktop application for AI-powered creative media generation. Built with React/TypeScript frontend and Rust backend.
 
+## Prerequisites
+
+### Required
+- **Node.js 20+** or **Bun 1.1+**
+- **Rust 1.75+** with `cargo`
+- **Python 3.11+** with `pip`
+
+### For Local ML Models (Apple Silicon)
+- **Xcode Command Line Tools** (for CoreML)
+- **Conda/Miniconda** (for Python environments)
+
+### API Keys
+```bash
+export FAL_KEY="your-fal-ai-key"
+export ELEVENLABS_API_KEY="your-elevenlabs-key"
+```
+
+## Quick Start
+
+```bash
+# 1. Install frontend dependencies
+bun install
+
+# 2. Install Python dependencies
+pip install fal-client librosa soundfile demucs
+
+# 3. Run in development mode
+bun run tauri dev
+```
+
+## Local ML Model Setup
+
+### Depth Estimation (DA3CoreML)
+
+Uses [Depth Anything 3](https://github.com/ByteDance-Seed/Depth-Anything-3) converted to CoreML for Apple Silicon.
+
+```bash
+# Clone and build DA3CoreML
+git clone https://github.com/user/DA3coreml.git ~/Development/DA3coreml
+cd ~/Development/DA3coreml/coreml
+swift build -c release
+
+# Verify installation
+.build/release/da3-coreml --help
+```
+
+**Required model files** (in `Models/compiled/`):
+- `da3_backbone_giant_official.mlmodelc`
+- `dualdpt_giant_da3.mlmodelc`
+
+### 3D Gaussian Splatting (ML-SHARP)
+
+Uses [Apple's SHARP](https://github.com/apple/ml-sharp) for single-image to 3DGS conversion.
+
+```bash
+# Clone and install ML-SHARP
+git clone https://github.com/apple/ml-sharp.git ~/Development/ml-sharp
+cd ~/Development/ml-sharp
+pip install -e .
+
+# Verify installation (model downloads on first run ~500MB)
+sharp --help
+```
+
 ## Architecture Overview
 
 ```
@@ -77,8 +141,8 @@ A Tauri desktop application for AI-powered creative media generation. Built with
 | `generate_image` | 18-74 | Rust → Python | FAL.ai GPT Image 1.5 |
 | `edit_image` | 76-129 | Rust → Python | FAL.ai GPT Image 1.5 Edit |
 | `detect_layers` | 132-200 | Rust → Python | FAL.ai Qwen Image Layered |
-| `estimate_depth` | 207-242 | Rust → Swift | Depth Anything 3 CoreML |
-| `generate_splat` | 245-296 | Rust → Python | ML-SHARP (conda "sharp") |
+| `estimate_depth` | 207-269 | Rust → Swift | Depth Anything 3 CoreML (local) |
+| `generate_splat` | 271-349 | Rust → Python | ML-SHARP (local, MPS) |
 | `generate_video` | 304-392 | Rust → Python | Wan 2.1/2.2 (conda "wan") |
 | `extract_control` | 396-450 | Rust → Python | OpenCV/MediaPipe |
 | `generate_music` | 452-512 | Rust → Python | ElevenLabs API |
@@ -146,18 +210,32 @@ A Tauri desktop application for AI-powered creative media generation. Built with
 
 ### Local ML Model Paths (macOS)
 
-```
-~/Development/sepehrmn-github/DepthAnything3CoreML/.build/release/DA3CoreML
-~/Development/sepehrmn-github/ml-sharp/
-~/Development/sepehrmn-github/mvagent/scripts/generate_unified.py
-~/Development/silmaril-data/  (output directory)
-```
+| Tool | Path | Purpose |
+|------|------|---------|
+| DA3CoreML | `~/Development/sep-gitjo/melkor/DA3coreml/coreml/.build/release/da3-coreml` | Depth estimation |
+| DA3 Backbone | `~/Development/sep-gitjo/melkor/DA3coreml/coreml/Models/compiled/da3_backbone_giant_official.mlmodelc` | DINOv2 encoder |
+| DA3 Head | `~/Development/sep-gitjo/melkor/DA3coreml/coreml/Models/compiled/dualdpt_giant_da3.mlmodelc` | Depth decoder |
+| ML-SHARP | `~/Development/sepehrmn-github/ml-sharp/` | 3D Gaussian splatting |
+| Wan Scripts | `~/Development/sepehrmn-github/mvagent/scripts/` | Video generation |
+| Output Dir | `~/Library/Application Support/com.silmaril.studio/` | App data directory |
 
-### Conda Environments
+### Python Dependencies
 
 ```bash
-conda activate wan    # Wan 2.1/2.2 video generation
-conda activate sharp  # ML-SHARP splat generation
+# Core dependencies (required)
+pip install fal-client librosa soundfile numpy
+
+# For audio source separation
+pip install demucs torch torchaudio
+
+# For ML-SHARP (installed via pip install -e)
+pip install gsplat timm plyfile pillow-heif
+```
+
+### Conda Environments (Optional)
+
+```bash
+conda activate wan    # Wan 2.1/2.2 video generation (if using local Wan)
 ```
 
 ### Environment Variables
