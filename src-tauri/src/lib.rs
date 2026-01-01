@@ -128,12 +128,13 @@ pub fn run() {
             // Kandinsky 5
             commands::generate_kandinsky_image,
             commands::generate_kandinsky_video,
-
+            
             // Utilities
             commands::upload_file,
             commands::get_system_info,
             commands::list_models,
             commands::cleanup_temp_files,
+            commands::read_ply_file,
         ])
         .run(tauri::generate_context!())
     {

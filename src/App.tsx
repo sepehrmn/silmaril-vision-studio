@@ -1221,9 +1221,9 @@ function DepthPanel() {
 	        imagePath: imageUrl, // Pass file path for local ML-SHARP
 	      });
 
-	      if (response.success && response.ply_base64) {
+	      if (response.success && (response.ply_base64 || response.ply_url)) {
 	        setSplat({
-	          plyBase64: response.ply_base64,
+	          plyBase64: response.ply_base64 || null,
 	          plyUrl: response.ply_url || null,
 	          fileSizeMB: response.file_size_mb || null,
 	          isLoading: false,
@@ -1523,7 +1523,7 @@ function DepthPanel() {
 	          </div>
 
 	          <div className="grid grid-cols-2 gap-3">
-	            <button onClick={handleImportAnnotations} disabled={!plyBase64} className={`${softButtonClass} ${!plyBase64 ? "opacity-40 cursor-not-allowed" : ""}`}>
+	            <button onClick={handleImportAnnotations} disabled={!plyBase64 && !plyUrl} className={`${softButtonClass} ${!plyBase64 && !plyUrl ? "opacity-40 cursor-not-allowed" : ""}`}>
 	              Import JSON
 	            </button>
 	            <button onClick={() => clearSplatText()} disabled={!textPlacements.length} className={`${softButtonClass} ${!textPlacements.length ? "opacity-40 cursor-not-allowed" : ""}`}>
@@ -1656,10 +1656,10 @@ function DepthPanel() {
 	            </div>
 
 	            <div className="grid grid-cols-2 gap-3">
-	              <button onClick={handleAddAtCenter} disabled={!plyBase64 || !sceneStats} className={`${softButtonClass} ${!plyBase64 || !sceneStats ? "opacity-40 cursor-not-allowed" : ""}`}>
+	              <button onClick={handleAddAtCenter} disabled={(!plyBase64 && !plyUrl) || !sceneStats} className={`${softButtonClass} ${(!plyBase64 && !plyUrl) || !sceneStats ? "opacity-40 cursor-not-allowed" : ""}`}>
 	                Add at Center
 	              </button>
-	              <button onClick={handleStartPlaceMode} disabled={!plyBase64} className={`${softButtonClass} ${!plyBase64 ? "opacity-40 cursor-not-allowed" : ""}`}>
+	              <button onClick={handleStartPlaceMode} disabled={!plyBase64 && !plyUrl} className={`${softButtonClass} ${!plyBase64 && !plyUrl ? "opacity-40 cursor-not-allowed" : ""}`}>
 	                Place in Viewport
 	              </button>
 	            </div>
@@ -1890,7 +1890,7 @@ function DepthPanel() {
 	            <button onClick={() => viewportRef.current?.focusSelected()} disabled={!selectedTextId} className={`${softButtonClass} ${!selectedTextId ? "opacity-40 cursor-not-allowed" : ""}`}>
 	              Focus
 	            </button>
-	            <button onClick={handleDownloadSnapshot} disabled={!plyBase64} className={`${softButtonClass} ${!plyBase64 ? "opacity-40 cursor-not-allowed" : ""}`}>
+	            <button onClick={handleDownloadSnapshot} disabled={!plyBase64 && !plyUrl} className={`${softButtonClass} ${!plyBase64 && !plyUrl ? "opacity-40 cursor-not-allowed" : ""}`}>
 	              Snapshot
 	            </button>
 	          </div>

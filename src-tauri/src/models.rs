@@ -194,6 +194,15 @@ pub struct AudioDynamicsResult {
     pub error: Option<String>,
 }
 
+/// Result of reading a PLY file from absolute path
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PlyFileResult {
+    pub success: bool,
+    pub ply_base64: String,
+    pub file_size_mb: Option<f64>,
+    pub error: Option<String>,
+}
+
 // ============================================================================
 // System Models
 // ============================================================================

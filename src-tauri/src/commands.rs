@@ -1939,6 +1939,37 @@ except Exception as e:
 // Maintenance Commands
 // ============================================================================
 
+/// Read PLY file from absolute path and return as base64 data URL
+/// This works around Tauri fs plugin's path restrictions
+#[tauri::command]
+pub async fn read_ply_file(
+    file_path: String,
+) -> Result<PlyFileResult, String> {
+    tracing::info!("Reading PLY from absolute path: {}", file_path);
+
+    // Check if file exists
+    let path = std::path::Path::new(&file_path);
+    if !path.exists() {
+        return Err(format!("File not found: {}", file_path));
+    }
+
+    // Read the file
+    let ply_bytes = fs::read(&path)
+        .map_err(|e| format!("Failed to read PLY: {}", e))?;
+    
+    let file_size_mb = ply_bytes.len() as f64 / (1024.0 * 1024.0);
+    tracing::info!("PLY file size: {:.2} MB", file_size_mb);
+
+    let ply_base64 = format!("data:application/octet-stream;base64,{}", BASE64.encode(&ply_bytes));
+
+    Ok(PlyFileResult {
+        success: true,
+        ply_base64,
+        file_size_mb: Some(file_size_mb),
+        error: None,
+    })
+}
+
 /// Clean up old temp files (files older than max_age_hours)
 #[tauri::command]
 pub async fn cleanup_temp_files(

@@ -7,7 +7,7 @@ import { TextGeometry } from "three/examples/jsm/geometries/TextGeometry.js";
 import helvetikerRegular from "three/examples/fonts/helvetiker_regular.typeface.json";
 import helvetikerBold from "three/examples/fonts/helvetiker_bold.typeface.json";
 import { SplatMesh, SplatFileType } from "@sparkjsdev/spark";
-import { readFile } from "@tauri-apps/plugin-fs";
+import { invoke } from "@tauri-apps/api/core";
 import type { TextPlacement } from "../../store";
 
 export type SplatViewportMode = "select" | "place";
@@ -116,7 +116,7 @@ export const SplatViewport = forwardRef<SplatViewportHandle, SplatViewportProps>
     textPlacements,
     selectedTextId,
     mode,
-    pointSize: _pointSize, // Not used with SparkJS - kept for API compatibility
+    pointSize: _pointSize,
     showGrid,
     showAxes,
     onSelectTextId,
@@ -382,9 +382,9 @@ export const SplatViewport = forwardRef<SplatViewportHandle, SplatViewportProps>
       if (!plyUrl && !plyBase64) return;
       setIsLoadingPly(true);
 
-      try {
-        let fileBytes: Uint8Array;
+      let fileBytes: Uint8Array;
 
+      try {
         if (plyUrl) {
           // Read directly from filesystem - handles large files (60MB+)
           fileBytes = await readFile(plyUrl);
@@ -408,13 +408,13 @@ export const SplatViewport = forwardRef<SplatViewportHandle, SplatViewportProps>
 
         if (canceled) return;
 
-        // Create SparkJS SplatMesh with the PLY data
+        // Create SparkJS SplatMesh with PLY data
         const splatMesh = new SplatMesh({
           fileBytes,
           fileType: SplatFileType.PLY,
           onLoad: (mesh) => {
             if (canceled) return;
-            
+
             // Get bounding box for camera framing
             const bbox = mesh.getBoundingBox();
             const center = new THREE.Vector3();
@@ -428,7 +428,7 @@ export const SplatViewport = forwardRef<SplatViewportHandle, SplatViewportProps>
 
             splatBoundsRef.current = { center, radius, points };
 
-            // Frame the camera
+            // Frame camera
             const { position, near, far } = computeFraming(camera, center, radius);
             camera.position.copy(position);
             camera.near = Math.max(near, 0.001);
@@ -443,7 +443,7 @@ export const SplatViewport = forwardRef<SplatViewportHandle, SplatViewportProps>
               points,
             });
 
-            // Size helpers to the scene
+            // Size helpers to scene
             if (gridRef.current) {
               const major = Math.max(size.x, size.y, size.z);
               const safeMajor = Math.max(0.1, major);
@@ -461,9 +461,10 @@ export const SplatViewport = forwardRef<SplatViewportHandle, SplatViewportProps>
         splatMeshRef.current = splatMesh;
 
       } catch (err) {
-        if (canceled) return;
-        const message = err instanceof Error ? err.message : String(err);
-        setLoadError(message);
+        if (!canceled) {
+          const message = err instanceof Error ? err.message : String(err);
+          setLoadError(message);
+        }
         setIsLoadingPly(false);
       }
     };
@@ -706,7 +707,7 @@ export const SplatViewport = forwardRef<SplatViewportHandle, SplatViewportProps>
           <div className="pointer-events-none bg-[#0a0a0c]/80 border border-[#18171a] px-3 py-2">
             {isLoadingPly ? (
               <div className="flex items-center gap-2 text-[10px] tracking-[0.2em] uppercase text-[#807a70]">
-                <span className="inline-block w-3 h-3 rounded-full border border-[#c9a227]/50 border-t-transparent animate-spin" />
+                <span className="inline-block w-3 h-3 rounded-full border border border-[#c9a227]/50 border-t-transparent animate-spin" />
                 Loading Splat…
               </div>
             ) : (
