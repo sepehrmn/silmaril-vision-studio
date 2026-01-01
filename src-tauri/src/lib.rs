@@ -118,6 +118,7 @@ pub fn run() {
 
             // Audio
             commands::generate_music,
+            commands::generate_local_music,
             commands::transcribe_audio,
             commands::analyze_audio,
             commands::analyze_audio_advanced,

@@ -13,6 +13,7 @@ import {
   getErrorMessage,
 } from "./components/common";
 import { SplatViewport, type SplatViewportHandle, type SplatViewportMode, type SplatViewportSceneStats } from "./components/splat/SplatViewport";
+import { LocalMusicPanel } from "./components/panels/LocalMusicPanel";
 
 // ============================================================================
 // Custom Hooks
@@ -142,6 +143,10 @@ export default function App() {
                 Music
               </NavTab>
               <div className="w-px h-4 bg-[#1a1918] mx-10" />
+              <NavTab active={activeTab === "local_music"} onClick={() => setActiveTab("local_music")}>
+                Local Music
+              </NavTab>
+              <div className="w-px h-4 bg-[#1a1918] mx-10" />
               <NavTab active={activeTab === "video"} onClick={() => setActiveTab("video")}>
                 Video
               </NavTab>
@@ -174,6 +179,9 @@ export default function App() {
           </div>
           <div style={{ display: activeTab === "music" ? "block" : "none" }}>
             <MusicPanel />
+          </div>
+          <div style={{ display: activeTab === "local_music" ? "block" : "none" }}>
+            <LocalMusicPanel />
           </div>
           <div style={{ display: activeTab === "video" ? "block" : "none" }}>
             <VideoPanel />

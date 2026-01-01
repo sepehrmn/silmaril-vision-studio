@@ -675,6 +675,103 @@ else:
     })
 }
 
+/// Generate local music using Tencent SongGeneration (MLX/CoreML)
+#[tauri::command]
+pub async fn generate_local_music(
+    state: State<'_, AppState>,
+    prompt: String,
+    duration: u32,
+    telemetry: Option<Vec<TelemetryPoint>>,
+) -> Result<LocalMusicGenerationResult, String> {
+    // 1. Strict Input Validation
+    if prompt.trim().is_empty() {
+        return Err("Prompt cannot be empty".to_string());
+    }
+    // Duration limit (e.g., 10s to 5 mins)
+    if duration < 5 || duration > 300 {
+        return Err("Duration must be between 5 and 300 seconds".to_string());
+    }
+    // Telemetry validation (check ranges)
+    if let Some(points) = &telemetry {
+        if points.len() > 10_000 {
+             return Err("Telemetry data too large (>10k points)".to_string());
+        }
+        for p in points {
+            if !p.x.is_finite() || !p.y.is_finite() || !p.t.is_finite() {
+                return Err("Telemetry data contains invalid values (NaN/Inf)".to_string());
+            }
+        }
+    }
+
+    tracing::info!("Generating local music: '{}' ({}s)", prompt, duration);
+
+    // 2. Prepare Resources
+    let output_path = state.output_dir.join(format!("local_music_{}.wav", Uuid::new_v4()));
+    
+    // Save telemetry to temp file if present
+    let telemetry_path = if let Some(points) = telemetry {
+        let path = state.temp_dir.join(format!("telemetry_{}.json", Uuid::new_v4()));
+        let json = serde_json::to_string(&points)
+            .map_err(|e| format!("Failed to serialize telemetry: {}", e))?;
+        // Use standard fs write
+        fs::write(&path, json)
+            .map_err(|e| format!("Failed to write telemetry file: {}", e))?;
+        Some(path)
+    } else {
+        None
+    };
+
+    // 3. Locate Script (Prioritize configured dir, then bundled resource)
+    let script_path = state.scripts_dir.join("local_music_gen.py");
+    if !script_path.exists() {
+         return Err(format!("Generator script not found at: {}", script_path.display()));
+    }
+
+    // 4. Execution
+    let params = serde_json::json!({
+        "prompt": prompt,
+        "duration": duration,
+        "telemetry_path": telemetry_path.as_ref().map(|p| p.to_string_lossy()),
+        "output_path": output_path.to_string_lossy()
+    });
+
+    let result = Command::new("python3")
+        .arg(path_to_str(&script_path)?)
+        .env("SILMARIL_PARAMS", params.to_string())
+        .output()
+        .await
+        .map_err(|e| format!("Failed to execute python process: {}", e))?;
+
+    // 5. Cleanup
+    if let Some(path) = telemetry_path {
+        let _ = fs::remove_file(path);
+    }
+
+    // 6. Output Handling
+    if !result.status.success() {
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        tracing::error!("Music generation failed. Stderr: {}", stderr);
+        return Err(format!("Generation process failed: {}", stderr));
+    }
+
+    if !output_path.exists() {
+        return Err("Output audio file was not created by the generator script.".to_string());
+    }
+
+    // Read audio and convert to base64
+    // Note: For large files, we should use `read_file` chunking or asset protocol.
+    // Given the 300s limit, 5MB WAV is acceptable for base64 here but borderline.
+    let audio_bytes = fs::read(&output_path)
+        .map_err(|e| format!("Failed to read generated audio: {}", e))?;
+    let audio_base64 = format!("data:audio/wav;base64,{}", BASE64.encode(&audio_bytes));
+
+    Ok(LocalMusicGenerationResult {
+        success: true,
+        audio_url: Some(audio_base64),
+        error: None,
+    })
+}
+
 /// Transcribe audio using ElevenLabs Speech-to-Text
 #[tauri::command]
 pub async fn transcribe_audio(audio_base64: String) -> Result<TranscriptionResult, String> {

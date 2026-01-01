@@ -79,6 +79,20 @@ pub struct MusicGenerationResult {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct TelemetryPoint {
+    pub x: f64,
+    pub y: f64,
+    pub t: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LocalMusicGenerationResult {
+    pub success: bool,
+    pub audio_url: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct WordTimestamp {
     pub word: String,
     pub start: f64,

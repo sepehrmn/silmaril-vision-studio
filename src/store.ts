@@ -11,6 +11,7 @@ export type TabType =
   | "depth"
   | "splat"
   | "music"
+  | "local_music"
   | "video"
   | "dynamics";
 
@@ -93,6 +94,17 @@ export interface MusicPanelState {
   result: string | null;
   error: string | null;
   isLoading: boolean;
+}
+
+export interface LocalMusicPanelState {
+  prompt: string;
+  duration: number;
+  useTelemetry: boolean;
+  telemetryData: Array<{ x: number; y: number; t: number }>; // Normalized 0-1
+  result: string | null; // Path to generated audio
+  error: string | null;
+  isLoading: boolean;
+  isRecordingTelemetry: boolean;
 }
 
 // Video Models - includes Wan, LTX-2
@@ -440,6 +452,9 @@ interface AppState {
   music: MusicPanelState;
   setMusic: (state: Partial<MusicPanelState>) => void;
 
+  localMusic: LocalMusicPanelState;
+  setLocalMusic: (state: Partial<LocalMusicPanelState>) => void;
+
   video: WanPanelState;
   setVideo: (state: Partial<WanPanelState>) => void;
 
@@ -557,6 +572,18 @@ export const useAppStore = create<AppState>((set) => ({
     isLoading: false,
   },
   setMusic: (state) => set((prev) => ({ music: { ...prev.music, ...state } })),
+
+  localMusic: {
+    prompt: "",
+    duration: 30,
+    useTelemetry: false,
+    telemetryData: [],
+    result: null,
+    error: null,
+    isLoading: false,
+    isRecordingTelemetry: false,
+  },
+  setLocalMusic: (state) => set((prev) => ({ localMusic: { ...prev.localMusic, ...state } })),
 
   video: {
     model: "wan21-t2v",
