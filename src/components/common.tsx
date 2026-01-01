@@ -27,20 +27,16 @@ export async function handleFileUpload(
   }
 
   try {
-    console.log("Opening file dialog...");
     const selected = await open({
       multiple: false,
       filters,
     });
 
-    console.log("Selected:", selected);
     if (!selected) return;
 
     const filePath = typeof selected === "string" ? selected : String(selected);
-    console.log("Reading file:", filePath);
 
     const fileData = await readFile(filePath);
-    console.log("File read, size:", fileData.byteLength);
 
     // Convert to base64
     const bytes = new Uint8Array(fileData);
@@ -68,11 +64,10 @@ export async function handleFileUpload(
     };
     const mimeType = mimeTypes[ext] || "application/octet-stream";
 
-    console.log("Upload success:", filePath, mimeType);
     onSuccess(filePath, base64, mimeType);
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err);
-    console.error("Upload error:", errorMsg, err);
+    console.error("Upload error:", errorMsg);
     onError?.(errorMsg);
   }
 }

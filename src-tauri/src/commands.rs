@@ -5,10 +5,16 @@
 use crate::{AppState, models::*};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use tokio::process::Command;
 use tauri::State;
 use uuid::Uuid;
+
+/// Helper to convert Path to string with proper error handling
+fn path_to_str(path: &Path) -> Result<&str, String> {
+    path.to_str()
+        .ok_or_else(|| format!("Invalid UTF-8 in path: {}", path.display()))
+}
 
 // ============================================================================
 // Image Generation Commands
@@ -25,37 +31,40 @@ pub async fn generate_image(
     tracing::info!("Generating image: {}", prompt);
 
     // FAL.ai returns URLs directly, no local output needed
+    // Use JSON serialization via env var to prevent command injection
+    let params = serde_json::json!({
+        "prompt": prompt,
+        "image_size": image_size,
+        "quality": quality
+    });
 
     let result = Command::new("python3")
         .args([
             "-c",
-            &format!(
-                r#"
+            r#"
 import fal_client
 import os
-import base64
+import json
 
-os.environ['FAL_KEY'] = os.getenv('FAL_KEY', '')
+params = json.loads(os.environ.get('SILMARIL_PARAMS', '{}'))
 
 result = fal_client.subscribe(
     "fal-ai/gpt-image-1",
-    arguments={{
-        "prompt": "{}",
-        "image_size": "{}",
-        "quality": "{}"
-    }}
+    arguments={
+        "prompt": params.get('prompt', ''),
+        "image_size": params.get('image_size', '1024x1024'),
+        "quality": params.get('quality', 'standard')
+    }
 )
 
 if result.get('images'):
     img = result['images'][0]
     print(img.get('url', ''))
 "#,
-                prompt.replace('"', r#"\""#),
-                image_size,
-                quality
-            ),
         ])
+        .env("SILMARIL_PARAMS", params.to_string())
         .output()
+        .await
         .map_err(|e| format!("Failed to run Python: {}", e))?;
 
     if !result.status.success() {
@@ -82,35 +91,40 @@ pub async fn edit_image(
 ) -> Result<ImageGenerationResult, String> {
     tracing::info!("Editing image: {}", prompt);
 
+    // Use JSON serialization via env var to prevent command injection
+    let params = serde_json::json!({
+        "prompt": prompt,
+        "image_url": image_url,
+        "quality": quality
+    });
+
     let result = Command::new("python3")
         .args([
             "-c",
-            &format!(
-                r#"
+            r#"
 import fal_client
 import os
+import json
 
-os.environ['FAL_KEY'] = os.getenv('FAL_KEY', '')
+params = json.loads(os.environ.get('SILMARIL_PARAMS', '{}'))
 
 result = fal_client.subscribe(
     "fal-ai/gpt-image-1/edit",
-    arguments={{
-        "prompt": "{}",
-        "image_url": "{}",
-        "quality": "{}"
-    }}
+    arguments={
+        "prompt": params.get('prompt', ''),
+        "image_url": params.get('image_url', ''),
+        "quality": params.get('quality', 'standard')
+    }
 )
 
 if result.get('images'):
     img = result['images'][0]
     print(img.get('url', ''))
 "#,
-                prompt.replace('"', r#"\""#),
-                image_url,
-                quality
-            ),
         ])
+        .env("SILMARIL_PARAMS", params.to_string())
         .output()
+        .await
         .map_err(|e| format!("Failed to run Python: {}", e))?;
 
     if !result.status.success() {
@@ -136,31 +150,36 @@ pub async fn detect_layers(
 ) -> Result<LayerDetectionResult, String> {
     tracing::info!("Detecting {} layers", num_layers);
 
+    // Use JSON serialization via env var to prevent command injection
+    let params = serde_json::json!({
+        "image_url": image_url,
+        "num_layers": num_layers
+    });
+
     let result = Command::new("python3")
         .args([
             "-c",
-            &format!(
-                r#"
+            r#"
 import fal_client
 import os
 import json
 
-os.environ['FAL_KEY'] = os.getenv('FAL_KEY', '')
+params = json.loads(os.environ.get('SILMARIL_PARAMS', '{}'))
 
 result = fal_client.subscribe(
     "fal-ai/qwen-image-layered",
-    arguments={{
-        "image_url": "{}",
-        "num_layers": {}
-    }}
+    arguments={
+        "image_url": params.get('image_url', ''),
+        "num_layers": params.get('num_layers', 4)
+    }
 )
 
 print(json.dumps(result))
 "#,
-                image_url, num_layers
-            ),
         ])
+        .env("SILMARIL_PARAMS", params.to_string())
         .output()
+        .await
         .map_err(|e| format!("Failed to run Python: {}", e))?;
 
     if !result.status.success() {
@@ -214,23 +233,23 @@ pub async fn estimate_depth(
     fs::create_dir_all(&output_dir)
         .map_err(|e| format!("Failed to create output dir: {}", e))?;
 
-    // DA3CoreML paths
-    let da3_dir = "/Users/torusprime/Development/sep-gitjo/melkor/DA3coreml/coreml";
-    let da3_cli = format!("{}/.build/release/da3-coreml", da3_dir);
-    let backbone = format!("{}/Models/compiled/da3_backbone_giant_official.mlmodelc", da3_dir);
-    let head = format!("{}/Models/compiled/dualdpt_giant_da3.mlmodelc", da3_dir);
+    // DA3CoreML paths from AppState (configurable via SILMARIL_DA3_DIR env var)
+    let da3_dir = &state.da3_dir;
+    let da3_cli = da3_dir.join(".build/release/da3-coreml");
+    let backbone = da3_dir.join("Models/compiled/da3_backbone_giant_official.mlmodelc");
+    let head = da3_dir.join("Models/compiled/dualdpt_giant_da3.mlmodelc");
 
     // Verify CLI exists
-    if !std::path::Path::new(&da3_cli).exists() {
-        return Err(format!("DA3CoreML CLI not found at: {}. Please build DA3CoreML first.", da3_cli));
+    if !da3_cli.exists() {
+        return Err(format!("DA3CoreML CLI not found at: {}. Please build DA3CoreML first or set SILMARIL_DA3_DIR.", da3_cli.display()));
     }
 
     // Verify models exist
-    if !std::path::Path::new(&backbone).exists() {
-        return Err(format!("DA3 backbone model not found at: {}. Please ensure models are compiled.", backbone));
+    if !backbone.exists() {
+        return Err(format!("DA3 backbone model not found at: {}. Please ensure models are compiled.", backbone.display()));
     }
-    if !std::path::Path::new(&head).exists() {
-        return Err(format!("DA3 head model not found at: {}. Please ensure models are compiled.", head));
+    if !head.exists() {
+        return Err(format!("DA3 head model not found at: {}. Please ensure models are compiled.", head.display()));
     }
 
     // Verify input image exists
@@ -238,19 +257,20 @@ pub async fn estimate_depth(
         return Err(format!("Input image not found at: {}", image_path));
     }
 
-    tracing::info!("Running DA3CoreML with backbone: {}, head: {}", backbone, head);
+    tracing::info!("Running DA3CoreML with backbone: {}, head: {}", backbone.display(), head.display());
 
     // Run DA3CoreML inference
     let result = Command::new(&da3_cli)
         .args([
             "infer",
-            "--backbone", &backbone,
-            "--head", &head,
+            "--backbone", path_to_str(&backbone)?,
+            "--head", path_to_str(&head)?,
             "--model-size", "giant",
-            "--output", output_dir.to_str().unwrap(),
+            "--output", path_to_str(&output_dir)?,
             &image_path,
         ])
         .output()
+        .await
         .map_err(|e| format!("Failed to run DA3CoreML: {}", e))?;
 
     if !result.status.success() {
@@ -319,7 +339,8 @@ pub async fn generate_splat(
     // Check if sharp CLI is available
     let sharp_check = Command::new("which")
         .arg("sharp")
-        .output();
+        .output()
+        .await;
 
     if sharp_check.is_err() || !sharp_check.unwrap().status.success() {
         return Err("ML-SHARP CLI 'sharp' not found. Install with: pip install -e /path/to/ml-sharp".to_string());
@@ -345,24 +366,31 @@ pub async fn generate_splat(
         .map_err(|e| format!("Failed to copy input image: {}", e))?;
 
     tracing::info!("Running ML-SHARP predict on: {}", input_dir.display());
+    tracing::info!("Output directory: {}", output_dir.display());
 
     // Run ML-SHARP prediction
     // Uses MPS on Apple Silicon, model auto-downloads on first run
     let result = Command::new("sharp")
         .args([
             "predict",
-            "-i", input_dir.to_str().unwrap(),
-            "-o", output_dir.to_str().unwrap(),
+            "-i", path_to_str(&input_dir)?,
+            "-o", path_to_str(&output_dir)?,
         ])
         .env("PYTORCH_ENABLE_MPS_FALLBACK", "1")
         .output()
+        .await
         .map_err(|e| format!("Failed to run ML-SHARP: {}", e))?;
 
     if !result.status.success() {
         let stderr = String::from_utf8_lossy(&result.stderr);
         let stdout = String::from_utf8_lossy(&result.stdout);
+        tracing::error!("ML-SHARP failed with status: {:?}", result.status);
+        tracing::error!("stderr: {}", stderr);
+        tracing::error!("stdout: {}", stdout);
         return Err(format!("Splat generation failed: {} {}", stderr, stdout));
     }
+
+    tracing::info!("ML-SHARP completed successfully");
 
     // Find the output .ply file
     let ply_files: Vec<_> = fs::read_dir(&output_dir)
@@ -380,11 +408,22 @@ pub async fn generate_splat(
         .first()
         .ok_or("ML-SHARP did not produce a .ply output")?;
 
-    // Read PLY file and convert to base64
+    tracing::info!("Found PLY output: {}", ply_file.path().display());
+
+    // Get file size
     let ply_bytes = fs::read(ply_file.path())
         .map_err(|e| format!("Failed to read PLY: {}", e))?;
     let file_size_mb = ply_bytes.len() as f64 / (1024.0 * 1024.0);
-    let ply_base64 = format!("data:application/octet-stream;base64,{}", BASE64.encode(&ply_bytes));
+    tracing::info!("PLY file size: {:.2} MB", file_size_mb);
+    
+    // Only include base64 for files under 10MB to avoid IPC size limits
+    // For larger files, frontend should use ply_url with Tauri's filesystem API
+    let ply_base64 = if file_size_mb < 10.0 {
+        Some(format!("data:application/octet-stream;base64,{}", BASE64.encode(&ply_bytes)))
+    } else {
+        tracing::info!("File too large for base64 IPC, using file path only");
+        None
+    };
 
     // Cleanup temp directories
     let _ = fs::remove_dir_all(&input_dir);
@@ -393,7 +432,7 @@ pub async fn generate_splat(
     Ok(SplatGenerationResult {
         success: true,
         ply_url: Some(ply_file.path().to_string_lossy().to_string()),
-        ply_base64: Some(ply_base64),
+        ply_base64,
         file_size_mb: Some(file_size_mb),
         error: None,
     })
@@ -419,23 +458,42 @@ pub async fn generate_video(
     guidance_scale: f32,
     seed: Option<i64>,
 ) -> Result<VideoGenerationResult, String> {
+    // Input validation
+    if prompt.trim().is_empty() {
+        return Err("Prompt cannot be empty".to_string());
+    }
+    if frame_count == 0 || frame_count > 300 {
+        return Err("Frame count must be between 1 and 300".to_string());
+    }
+    if steps == 0 || steps > 100 {
+        return Err("Steps must be between 1 and 100".to_string());
+    }
+    if guidance_scale < 0.0 || guidance_scale > 30.0 {
+        return Err("Guidance scale must be between 0 and 30".to_string());
+    }
+    let valid_resolutions = ["480p", "720p", "1080p", "480x480", "720x720", "1280x720"];
+    if !valid_resolutions.contains(&resolution.as_str()) {
+        return Err(format!("Invalid resolution '{}'. Valid options: {:?}", resolution, valid_resolutions));
+    }
+
     tracing::info!("Generating video with {}: {}", model, prompt);
 
     let output_path = state.output_dir.join(format!("video_{}.mp4", Uuid::new_v4()));
 
-    // Build command arguments
+    // Build command arguments - use scripts_dir from AppState
+    let script_path = state.scripts_dir.join("generate_unified.py");
     let mut args = vec![
         "run".to_string(),
         "-n".to_string(),
         "wan".to_string(),
         "python".to_string(),
-        "/Users/torusprime/Development/sepehrmn-github/mvagent/scripts/generate_unified.py".to_string(),
+        path_to_str(&script_path)?.to_string(),
         "--model".to_string(),
         model.clone(),
         "--prompt".to_string(),
         prompt.clone(),
         "--output".to_string(),
-        output_path.to_str().unwrap().to_string(),
+        path_to_str(&output_path)?.to_string(),
         "--resolution".to_string(),
         resolution,
         "--frames".to_string(),
@@ -475,6 +533,7 @@ pub async fn generate_video(
         .args(&args)
         .env("PYTORCH_ENABLE_MPS_FALLBACK", "1")
         .output()
+        .await
         .map_err(|e| format!("Failed to run video generation: {}", e))?;
 
     if !result.status.success() {
@@ -516,18 +575,17 @@ pub async fn extract_control(
         _ => return Err(format!("Unknown control type: {}", control_type)),
     };
 
+    let script_path = state.scripts_dir.join(script);
     let result = Command::new("python3")
         .args([
-            &format!(
-                "/Users/torusprime/Development/sepehrmn-github/mvagent/scripts/{}",
-                script
-            ),
+            path_to_str(&script_path)?,
             "--input",
             &image_path,
             "--output",
-            output_path.to_str().unwrap(),
+            path_to_str(&output_path)?,
         ])
         .output()
+        .await
         .map_err(|e| format!("Failed to extract control: {}", e))?;
 
     if !result.status.success() {
@@ -561,45 +619,47 @@ pub async fn generate_music(
 ) -> Result<MusicGenerationResult, String> {
     tracing::info!("Generating music: {}", prompt);
 
+    // Use JSON serialization via env var to prevent command injection
+    let params = serde_json::json!({
+        "prompt": prompt,
+        "duration": duration,
+        "lyrics": lyrics
+    });
+
     let result = Command::new("python3")
         .args([
             "-c",
-            &format!(
-                r#"
+            r#"
 import os
 import requests
 import json
+import base64
 
+params = json.loads(os.environ.get('SILMARIL_PARAMS', '{}'))
 api_key = os.getenv('ELEVENLABS_API_KEY', '')
 url = 'https://api.elevenlabs.io/v1/music/generate'
 
-payload = {{
-    'prompt': '{}',
-    'duration_seconds': {},
-}}
+payload = {
+    'prompt': params.get('prompt', ''),
+    'duration_seconds': params.get('duration', 30),
+}
 
-{lyrics_code}
+if params.get('lyrics'):
+    payload['lyrics'] = params['lyrics']
 
-headers = {{'xi-api-key': api_key}}
+headers = {'xi-api-key': api_key}
 response = requests.post(url, json=payload, headers=headers)
 
 if response.status_code == 200:
-    import base64
     audio_b64 = base64.b64encode(response.content).decode()
-    print(f'data:audio/mpeg;base64,{{audio_b64}}')
+    print(f'data:audio/mpeg;base64,{audio_b64}')
 else:
-    print(f'ERROR: {{response.text}}')
+    print(f'ERROR: {response.text}')
 "#,
-                prompt.replace("'", r"\'"),
-                duration,
-                lyrics_code = if let Some(l) = &lyrics {
-                    format!("payload['lyrics'] = '''{}'''", l.replace("'", r"\'"))
-                } else {
-                    String::new()
-                }
-            ),
         ])
+        .env("SILMARIL_PARAMS", params.to_string())
         .output()
+        .await
         .map_err(|e| format!("Failed to generate music: {}", e))?;
 
     let output = String::from_utf8_lossy(&result.stdout).trim().to_string();
@@ -620,11 +680,11 @@ else:
 pub async fn transcribe_audio(audio_base64: String) -> Result<TranscriptionResult, String> {
     tracing::info!("Transcribing audio");
 
+    // Use environment variable to pass base64 data safely (avoids shell injection)
     let result = Command::new("python3")
         .args([
             "-c",
-            &format!(
-                r#"
+            r#"
 import os
 import requests
 import json
@@ -632,9 +692,9 @@ import base64
 import tempfile
 
 api_key = os.getenv('ELEVENLABS_API_KEY', '')
+audio_data = os.environ.get('SILMARIL_AUDIO_DATA', '')
 
 # Decode base64 audio
-audio_data = '{}'
 if ',' in audio_data:
     audio_data = audio_data.split(',')[1]
 audio_bytes = base64.b64decode(audio_data)
@@ -646,9 +706,9 @@ with tempfile.NamedTemporaryFile(suffix='.mp3', delete=False) as f:
 
 # Transcribe
 url = 'https://api.elevenlabs.io/v1/speech-to-text'
-headers = {{'xi-api-key': api_key}}
-files = {{'audio': open(temp_path, 'rb')}}
-data = {{'timestamps_granularity': 'word'}}
+headers = {'xi-api-key': api_key}
+files = {'audio': open(temp_path, 'rb')}
+data = {'timestamps_granularity': 'word'}
 
 response = requests.post(url, headers=headers, files=files, data=data)
 os.unlink(temp_path)
@@ -656,12 +716,12 @@ os.unlink(temp_path)
 if response.status_code == 200:
     print(json.dumps(response.json()))
 else:
-    print('{{"error": "' + str(response.text).replace('"', '\\"') + '"}}')
+    print(json.dumps({"error": response.text}))
 "#,
-                audio_base64.replace("'", r"\'")
-            ),
         ])
+        .env("SILMARIL_AUDIO_DATA", &audio_base64)
         .output()
+        .await
         .map_err(|e| format!("Failed to transcribe: {}", e))?;
 
     let output = String::from_utf8_lossy(&result.stdout).trim().to_string();
@@ -701,20 +761,22 @@ else:
 /// Analyze audio for beats and amplitude
 #[tauri::command]
 pub async fn analyze_audio(
-    _state: State<'_, AppState>,
+    state: State<'_, AppState>,
     audio_path: String,
 ) -> Result<AudioAnalysisResult, String> {
     tracing::info!("Analyzing audio: {}", audio_path);
 
+    let script_path = state.scripts_dir.join("analyze_audio.py");
     let result = Command::new("python3")
         .args([
-            "/Users/torusprime/Development/sepehrmn-github/mvagent/scripts/analyze_audio.py",
+            path_to_str(&script_path)?,
             "--input",
             &audio_path,
             "--fps",
             "16",
         ])
         .output()
+        .await
         .map_err(|e| format!("Failed to analyze audio: {}", e))?;
 
     if !result.status.success() {
@@ -743,8 +805,8 @@ pub async fn analyze_audio(
     })
 }
 
-/// Advanced audio analysis with SAM Audio, HPSS, and Chromagram
-/// Uses Meta's SAM Audio for source separation, librosa for HPSS and chromagram
+/// Advanced audio analysis with HPSS and Chromagram
+/// Uses librosa for HPSS (Harmonic-Percussive Source Separation) and chromagram analysis
 #[tauri::command]
 pub async fn analyze_audio_advanced(
     state: State<'_, AppState>,
@@ -770,21 +832,32 @@ pub async fn analyze_audio_advanced(
     fs::write(&temp_path, bytes)
         .map_err(|e| format!("Failed to write audio: {}", e))?;
 
+    // Use JSON params via env var to avoid path injection
+    let params = serde_json::json!({
+        "audio_path": path_to_str(&temp_path)?,
+        "use_hpss": use_hpss,
+        "use_chromagram": use_chromagram
+    });
+
     // Run advanced analysis Python script
     let result = Command::new("python3")
         .args([
             "-c",
-            &format!(
-                r#"
+            r#"
 import json
 import numpy as np
 import librosa
 import os
 
-# Load audio
-y, sr = librosa.load('{}', sr=22050)
+params = json.loads(os.environ.get('SILMARIL_PARAMS', '{}'))
+audio_path = params.get('audio_path', '')
+use_hpss = params.get('use_hpss', False)
+use_chromagram = params.get('use_chromagram', False)
 
-result = {{}}
+# Load audio
+y, sr = librosa.load(audio_path, sr=22050)
+
+result = {}
 
 # Beat tracking
 tempo, beat_frames = librosa.beat.beat_track(y=y, sr=sr)
@@ -793,7 +866,7 @@ result['beats'] = [float(t * 1000) for t in beat_times]  # Convert to ms
 result['bpm'] = float(tempo) if isinstance(tempo, (int, float)) else float(tempo[0]) if hasattr(tempo, '__len__') else None
 
 # HPSS (Harmonic-Percussive Source Separation)
-if {}:
+if use_hpss:
     y_harmonic, y_percussive = librosa.effects.hpss(y)
 
     # Get RMS energy for each
@@ -809,7 +882,7 @@ if {}:
     result['percussive_amplitude'] = percussive_norm
 
 # Chromagram
-if {}:
+if use_chromagram:
     chroma = librosa.feature.chroma_cqt(y=y, sr=sr)
     result['chromagram'] = chroma.T.tolist()  # [time, 12 chroma bins]
 
@@ -829,7 +902,7 @@ def get_band_energy(stft, freqs, low, high):
     band_norm = band_energy / (band_energy.max() + 1e-8)
     return band_norm.tolist()
 
-result['band_energy'] = {{
+result['band_energy'] = {
     'subBass': get_band_energy(stft, freqs, 20, 60),
     'bass': get_band_energy(stft, freqs, 60, 250),
     'lowMid': get_band_energy(stft, freqs, 250, 500),
@@ -837,16 +910,14 @@ result['band_energy'] = {{
     'highMid': get_band_energy(stft, freqs, 2000, 4000),
     'presence': get_band_energy(stft, freqs, 4000, 6000),
     'brilliance': get_band_energy(stft, freqs, 6000, 20000),
-}}
+}
 
 print(json.dumps(result))
 "#,
-                temp_path.to_str().unwrap(),
-                use_hpss,
-                use_chromagram
-            ),
         ])
+        .env("SILMARIL_PARAMS", params.to_string())
         .output()
+        .await
         .map_err(|e| format!("Failed to run audio analysis: {}", e))?;
 
     // Clean up temp file
@@ -915,26 +986,34 @@ pub async fn analyze_envelope(
     fs::write(&temp_path, bytes)
         .map_err(|e| format!("Failed to write audio: {}", e))?;
 
+    // Use JSON params via env var to avoid path injection
+    let params = serde_json::json!({
+        "audio_path": path_to_str(&temp_path)?,
+        "target_fps": target_fps
+    });
+
     // Run envelope analysis Python script
     let result = Command::new("python3")
         .args([
             "-c",
-            &format!(
-                r#"
+            r#"
 import json
 import warnings
 import numpy as np
 import librosa
+import os
 
 # Suppress librosa warnings about audio file format
 warnings.filterwarnings('ignore')
 
+params = json.loads(os.environ.get('SILMARIL_PARAMS', '{}'))
+audio_path = params.get('audio_path', '')
+target_fps = params.get('target_fps', 30)
+
 # Load audio
-y, sr = librosa.load('{}', sr=22050)
+y, sr = librosa.load(audio_path, sr=22050)
 duration = librosa.get_duration(y=y, sr=sr)
 
-# Target FPS for video sync
-target_fps = {}
 num_frames = max(1, int(duration * target_fps))
 
 # Helper function to resample any envelope to target frame count
@@ -990,7 +1069,7 @@ onset_times = librosa.frames_to_time(onset_frames, sr=sr).tolist()
 waveform_len = min(2000, len(y))
 waveform_display = resample_to_frames(y, waveform_len).tolist()
 
-result = {{
+result = {
     'waveform': waveform_display,
     'rms_envelope': rms_norm,
     'peak_envelope': peak_norm,
@@ -1002,15 +1081,14 @@ result = {{
     'duration': float(duration),
     'sample_rate': int(sr),
     'num_frames': num_frames
-}}
+}
 
 print(json.dumps(result))
 "#,
-                temp_path.to_str().unwrap(),
-                target_fps
-            ),
         ])
+        .env("SILMARIL_PARAMS", params.to_string())
         .output()
+        .await
         .map_err(|e| format!("Failed to run envelope analysis: {}", e))?;
 
     // Clean up temp file
@@ -1095,15 +1173,22 @@ pub async fn separate_audio_sources(
     fs::write(&temp_path, &bytes)
         .map_err(|e| format!("Failed to write audio: {}", e))?;
 
-    // Create output directory
-    fs::create_dir_all(&output_dir).ok();
+    // Create output directory with proper error handling
+    fs::create_dir_all(&output_dir)
+        .map_err(|e| format!("Failed to create output directory: {}", e))?;
+
+    // Use JSON params via env var to avoid path injection
+    let params = serde_json::json!({
+        "audio_path": path_to_str(&temp_path)?,
+        "output_dir": path_to_str(&output_dir)?,
+        "target_fps": target_fps
+    });
 
     // Run Demucs source separation (falls back to HPSS if not installed)
     let result = Command::new("python3")
         .args([
             "-c",
-            &format!(
-                r##"
+            r##"
 import json
 import warnings
 import sys
@@ -1113,9 +1198,10 @@ import tempfile
 
 warnings.filterwarnings('ignore')
 
-audio_path = '{}'
-output_dir = '{}'
-target_fps = {}
+params = json.loads(os.environ.get('SILMARIL_PARAMS', '{}'))
+audio_path = params.get('audio_path', '')
+output_dir = params.get('output_dir', '')
+target_fps = params.get('target_fps', 30)
 
 def audio_to_base64(audio_array, sr):
     """Convert numpy audio array to base64-encoded WAV"""
@@ -1149,7 +1235,7 @@ try:
     import librosa
     import soundfile as sf
 except ImportError as e:
-    print(json.dumps({{"error": f"Missing dependency: {{e}}"}}))
+    print(json.dumps({"error": f"Missing dependency: {e}"}))
     sys.exit(1)
 
 # Load audio
@@ -1205,12 +1291,12 @@ try:
         envelope = compute_envelope(mono, sr, num_frames)
         # Encode stereo audio as base64 WAV
         audio_b64 = audio_to_base64(stem_audio.T, sr)  # sf.write expects [samples, channels]
-        tracks.append({{
+        tracks.append({
             "label": label,
             "envelope": envelope,
             "color": color,
-            "audio_base64": f"data:audio/wav;base64,{{audio_b64}}"
-        }})
+            "audio_base64": f"data:audio/wav;base64,{audio_b64}"
+        })
 
     use_demucs = True
 
@@ -1256,34 +1342,32 @@ if not use_demucs:
         else:
             audio = audio[:len(y_mono)]
         audio_b64 = audio_to_base64(audio, sr)
-        tracks.append({{
+        tracks.append({
             "label": label,
             "envelope": envelope,
             "color": color,
-            "audio_base64": f"data:audio/wav;base64,{{audio_b64}}"
-        }})
+            "audio_base64": f"data:audio/wav;base64,{audio_b64}"
+        })
 
 # Get vocals and music envelopes for legacy compatibility
 vocals_envelope = next((t['envelope'] for t in tracks if 'Vocal' in t['label']), [])
 music_envelope = next((t['envelope'] for t in tracks if 'Music' in t['label'] or 'Other' in t['label']), [])
 
-result = {{
+result = {
     "vocals_envelope": vocals_envelope,
     "music_envelope": music_envelope,
     "tracks": tracks,
     "used_demucs": use_demucs
-}}
+}
 
 print(json.dumps(result))
 "##,
-                temp_path.to_str().unwrap(),
-                output_dir.to_str().unwrap(),
-                target_fps
-            ),
         ])
+        .env("SILMARIL_PARAMS", params.to_string())
         .env("PYTORCH_ENABLE_MPS_FALLBACK", "1")
         .output()
-        .map_err(|e| format!("Failed to run source separation: {}", e))?;
+        .await
+        .map_err(|e| format!("Failed to run source separation (is python3 installed with librosa?): {}", e))?;
 
     // Clean up temp files
     let _ = fs::remove_file(&temp_path);
@@ -1298,7 +1382,14 @@ print(json.dumps(result))
     }
 
     if !result.status.success() {
-        return Err(format!("Source separation failed: {}", stderr));
+        let error_msg = if stderr.contains("librosa") || stderr.contains("soundfile") {
+            format!("Missing library. Install with: pip3 install librosa soundfile. Details: {}", stderr)
+        } else if stderr.contains("ModuleNotFoundError") || stderr.contains("ImportError") {
+            format!("Missing Python dependency: {}", stderr)
+        } else {
+            format!("Source separation failed: {}", stderr)
+        };
+        return Err(error_msg);
     }
 
     let output = stdout.trim().to_string();
@@ -1364,11 +1455,35 @@ pub async fn generate_kandinsky_image(
     height: u32,
     steps: u32,
 ) -> Result<ImageGenerationResult, String> {
+    // Input validation
+    if prompt.trim().is_empty() {
+        return Err("Prompt cannot be empty".to_string());
+    }
+    if width < 64 || width > 2048 {
+        return Err("Width must be between 64 and 2048".to_string());
+    }
+    if height < 64 || height > 2048 {
+        return Err("Height must be between 64 and 2048".to_string());
+    }
+    if steps == 0 || steps > 150 {
+        return Err("Steps must be between 1 and 150".to_string());
+    }
+
     tracing::info!("Generating Kandinsky 5 image: {}", prompt);
 
     let output_path = state
         .output_dir
         .join(format!("kandinsky_{}.png", Uuid::new_v4()));
+
+    // Use JSON serialization via env var to prevent command injection
+    let params = serde_json::json!({
+        "prompt": prompt,
+        "negative_prompt": negative_prompt.unwrap_or_default(),
+        "width": width,
+        "height": height,
+        "steps": steps,
+        "output_path": output_path.to_string_lossy()
+    });
 
     let args = vec![
         "run".to_string(),
@@ -1376,10 +1491,13 @@ pub async fn generate_kandinsky_image(
         "kandinsky".to_string(),
         "python".to_string(),
         "-c".to_string(),
-        format!(
-            r#"
+        r#"
+import os
+import json
 import torch
 from diffusers import KandinskyV22Pipeline, KandinskyV22PriorPipeline
+
+params = json.loads(os.environ.get('SILMARIL_PARAMS', '{}'))
 
 # Use MPS for Apple Silicon
 device = "mps" if torch.backends.mps.is_available() else "cpu"
@@ -1396,39 +1514,31 @@ decoder = KandinskyV22Pipeline.from_pretrained(
 ).to(device)
 
 # Generate
-prompt = "{}"
-negative_prompt = "{}"
-
 image_embeds, negative_image_embeds = prior(
-    prompt=prompt,
-    negative_prompt=negative_prompt,
+    prompt=params.get('prompt', ''),
+    negative_prompt=params.get('negative_prompt', ''),
     num_inference_steps=25,
 ).to_tuple()
 
 image = decoder(
     image_embeds=image_embeds,
     negative_image_embeds=negative_image_embeds,
-    height={},
-    width={},
-    num_inference_steps={},
+    height=params.get('height', 512),
+    width=params.get('width', 512),
+    num_inference_steps=params.get('steps', 50),
 ).images[0]
 
-image.save("{}")
+image.save(params.get('output_path', 'output.png'))
 print("OK")
-"#,
-            prompt.replace('"', r#"\""#),
-            negative_prompt.unwrap_or_default().replace('"', r#"\""#),
-            height,
-            width,
-            steps,
-            output_path.to_str().unwrap().replace('"', r#"\""#)
-        ),
+"#.to_string(),
     ];
 
     let result = Command::new("conda")
         .args(&args)
+        .env("SILMARIL_PARAMS", params.to_string())
         .env("PYTORCH_ENABLE_MPS_FALLBACK", "1")
         .output()
+        .await
         .map_err(|e| format!("Failed to run Kandinsky: {}", e))?;
 
     if !result.status.success() {
@@ -1501,6 +1611,7 @@ pub async fn get_system_info() -> Result<SystemInfo, String> {
             "import torch; print('true' if torch.backends.mps.is_available() else 'false')",
         ])
         .output()
+        .await
         .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "true")
         .unwrap_or(false);
 
@@ -1518,12 +1629,12 @@ pub async fn get_system_info() -> Result<SystemInfo, String> {
 
 /// List available models
 #[tauri::command]
-pub async fn list_models(_state: State<'_, AppState>) -> Result<Vec<ModelInfo>, String> {
-    let models_dir = PathBuf::from("/Users/torusprime/Development/wan22-mac/models");
+pub async fn list_models(state: State<'_, AppState>) -> Result<Vec<ModelInfo>, String> {
+    let models_dir = &state.wan_models_dir;
 
     let mut models = Vec::new();
 
-    if let Ok(entries) = fs::read_dir(&models_dir) {
+    if let Ok(entries) = fs::read_dir(models_dir) {
         for entry in entries.flatten() {
             if entry.path().is_dir() {
                 let name = entry.file_name().to_string_lossy().to_string();
@@ -1575,27 +1686,34 @@ pub async fn analyze_audio_dynamics(
     fs::write(&temp_path, bytes)
         .map_err(|e| format!("Failed to write audio: {}", e))?;
 
+    // Use JSON params via env var to avoid path injection
+    let params = serde_json::json!({
+        "audio_path": path_to_str(&temp_path)?,
+        "target_fps": target_fps
+    });
+
     // Run comprehensive audio dynamics analysis
     let result = Command::new("python3")
         .args([
             "-c",
-            &format!(
-                r##"
+            r##"
 import json
 import warnings
 import sys
 import numpy as np
+import os
 
 warnings.filterwarnings('ignore')
 
 try:
     import librosa
 except ImportError as e:
-    print(json.dumps({{"error": f"Missing librosa: {{e}}"}}))
+    print(json.dumps({"error": f"Missing librosa: {e}"}))
     sys.exit(1)
 
-audio_path = '{}'
-target_fps = {}
+params = json.loads(os.environ.get('SILMARIL_PARAMS', '{}'))
+audio_path = params.get('audio_path', '')
+target_fps = params.get('target_fps', 30)
 
 try:
     # Load audio
@@ -1664,7 +1782,7 @@ try:
         band_energy = np.sum(S[mask, :], axis=0)
         return normalize(resample_to_frames(band_energy, num_frames))
 
-    frequency_bands = {{
+    frequency_bands = {
         "sub_bass": get_band_energy(S, freqs, 20, 60, num_frames),
         "bass": get_band_energy(S, freqs, 60, 250, num_frames),
         "low_mid": get_band_energy(S, freqs, 250, 500, num_frames),
@@ -1672,7 +1790,7 @@ try:
         "high_mid": get_band_energy(S, freqs, 2000, 4000, num_frames),
         "presence": get_band_energy(S, freqs, 4000, 6000, num_frames),
         "brilliance": get_band_energy(S, freqs, 6000, 20000, num_frames),
-    }}
+    }
 
     # Chromagram (12 pitch classes)
     chroma = librosa.feature.chroma_cqt(y=y, sr=sr, hop_length=hop_length)
@@ -1691,7 +1809,7 @@ try:
     # Downbeat estimation (first beat of each measure, assuming 4/4)
     downbeats = beats[::4] if len(beats) >= 4 else beats
 
-    result = {{
+    result = {
         "rms_envelope": rms_envelope,
         "peak_envelope": peak_envelope,
         "harmonic_envelope": harmonic_envelope,
@@ -1709,21 +1827,20 @@ try:
         "duration": duration,
         "sample_rate": int(sr),
         "num_frames": num_frames,
-    }}
+    }
 
     print(json.dumps(result))
 
 except Exception as e:
     import traceback
-    print(json.dumps({{"error": str(e), "traceback": traceback.format_exc()}}))
+    print(json.dumps({"error": str(e), "traceback": traceback.format_exc()}))
     sys.exit(1)
 "##,
-                temp_path.to_str().unwrap(),
-                target_fps
-            ),
         ])
+        .env("SILMARIL_PARAMS", params.to_string())
         .output()
-        .map_err(|e| format!("Failed to run dynamics analysis: {}", e))?;
+        .await
+        .map_err(|e| format!("Failed to run dynamics analysis (is python3 installed with librosa?): {}", e))?;
 
     // Clean up temp file
     let _ = fs::remove_file(&temp_path);
@@ -1737,7 +1854,14 @@ except Exception as e:
     }
 
     if !result.status.success() {
-        return Err(format!("Audio dynamics analysis failed: {}", stderr));
+        let error_msg = if stderr.contains("librosa") {
+            format!("Missing librosa library. Install with: pip3 install librosa. Details: {}", stderr)
+        } else if stderr.contains("ModuleNotFoundError") || stderr.contains("ImportError") {
+            format!("Missing Python dependency: {}", stderr)
+        } else {
+            format!("Audio dynamics analysis failed: {}", stderr)
+        };
+        return Err(error_msg);
     }
 
     let output = stdout.trim().to_string();
@@ -1808,5 +1932,83 @@ except Exception as e:
         sample_rate: data.get("sample_rate").and_then(|v| v.as_u64()).map(|v| v as u32),
         num_frames: data.get("num_frames").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
         error: None,
+    })
+}
+
+// ============================================================================
+// Maintenance Commands
+// ============================================================================
+
+/// Clean up old temp files (files older than max_age_hours)
+#[tauri::command]
+pub async fn cleanup_temp_files(
+    state: State<'_, AppState>,
+    max_age_hours: Option<u64>,
+) -> Result<CleanupResult, String> {
+    let max_age = std::time::Duration::from_secs(max_age_hours.unwrap_or(24) * 3600);
+    let now = std::time::SystemTime::now();
+    
+    let mut deleted_count = 0;
+    let mut freed_bytes: u64 = 0;
+    let mut errors = Vec::new();
+    
+    let entries = fs::read_dir(&state.temp_dir)
+        .map_err(|e| format!("Failed to read temp directory: {}", e))?;
+    
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        
+        // Get file metadata
+        let metadata = match fs::metadata(&path) {
+            Ok(m) => m,
+            Err(e) => {
+                errors.push(format!("{}: {}", path.display(), e));
+                continue;
+            }
+        };
+        
+        // Check file age
+        let modified = match metadata.modified() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        
+        let age = match now.duration_since(modified) {
+            Ok(d) => d,
+            Err(_) => continue,
+        };
+        
+        if age > max_age {
+            let size = metadata.len();
+            
+            let result = if metadata.is_dir() {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+            
+            match result {
+                Ok(_) => {
+                    deleted_count += 1;
+                    freed_bytes += size;
+                    tracing::info!("Cleaned up: {}", path.display());
+                }
+                Err(e) => {
+                    errors.push(format!("{}: {}", path.display(), e));
+                }
+            }
+        }
+    }
+    
+    tracing::info!(
+        "Temp cleanup: deleted {} items, freed {} bytes",
+        deleted_count,
+        freed_bytes
+    );
+    
+    Ok(CleanupResult {
+        deleted_count,
+        freed_bytes,
+        errors: if errors.is_empty() { None } else { Some(errors) },
     })
 }

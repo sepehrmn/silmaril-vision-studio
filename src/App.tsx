@@ -1,15 +1,60 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useAppStore, VIDEO_MODEL_INFO, type VideoModel, type AudioReactiveMapping, type ReactiveTarget } from "./store";
+import { readFile } from "@tauri-apps/plugin-fs";
+import { useAppStore, VIDEO_MODEL_INFO, type VideoModel, type AudioReactiveMapping, type ReactiveTarget, type WanResolution, type WanFrameCount, type AudioAnalysis, type TextPlacement } from "./store";
 import {
   NavTab,
   SectionTitle,
   FieldLabel,
   ActionButton,
   UploadButton,
+  handleFileUpload,
   ErrorDisplay,
   getErrorMessage,
 } from "./components/common";
+import { SplatViewport, type SplatViewportHandle, type SplatViewportMode, type SplatViewportSceneStats } from "./components/splat/SplatViewport";
+
+// ============================================================================
+// Custom Hooks
+// ============================================================================
+
+/**
+ * Reusable hook for image upload handling across panels
+ */
+function useImageUpload<T extends { imageUrl: string; previewUrl: string | null; error: string | null }>(
+  setter: (state: Partial<T>) => void,
+  additionalResets?: Partial<T>
+) {
+  return useCallback((filePath: string, base64: string, mimeType: string) => {
+    const dataUrl = `data:${mimeType};base64,${base64}`;
+    setter({
+      imageUrl: filePath,
+      previewUrl: dataUrl,
+      error: null,
+      ...additionalResets,
+    } as Partial<T>);
+  }, [setter, additionalResets]);
+}
+
+/**
+ * Helper to clear and get canvas context
+ */
+function clearCanvas(canvas: HTMLCanvasElement | null, bgColor = "#08080a"): CanvasRenderingContext2D | null {
+  if (!canvas) return null;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.fillStyle = bgColor;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  return ctx;
+}
+
+function base64ToUtf8(base64: string): string {
+  const raw = base64.includes(",") ? base64.split(",")[1] : base64;
+  const binary = atob(raw);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
 
 // ============================================================================
 // Main App Component
@@ -109,17 +154,33 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Main Content */}
+      {/* Main Content - All tabs stay mounted, hidden via CSS to preserve state */}
       <main className="px-8 pb-20">
         <div className="max-w-6xl mx-auto">
-          {activeTab === "generate" && <GeneratePanel />}
-          {activeTab === "edit" && <EditPanel />}
-          {activeTab === "layers" && <LayersPanel />}
-          {activeTab === "depth" && <DepthPanel />}
-          {activeTab === "splat" && <SplatPanel />}
-          {activeTab === "music" && <MusicPanel />}
-          {activeTab === "video" && <VideoPanel />}
-          {activeTab === "dynamics" && <DynamicsPanel />}
+          <div style={{ display: activeTab === "generate" ? "block" : "none" }}>
+            <GeneratePanel />
+          </div>
+          <div style={{ display: activeTab === "edit" ? "block" : "none" }}>
+            <EditPanel />
+          </div>
+          <div style={{ display: activeTab === "layers" ? "block" : "none" }}>
+            <LayersPanel />
+          </div>
+          <div style={{ display: activeTab === "depth" ? "block" : "none" }}>
+            <DepthPanel />
+          </div>
+          <div style={{ display: activeTab === "splat" ? "block" : "none" }}>
+            <SplatPanel />
+          </div>
+          <div style={{ display: activeTab === "music" ? "block" : "none" }}>
+            <MusicPanel />
+          </div>
+          <div style={{ display: activeTab === "video" ? "block" : "none" }}>
+            <VideoPanel />
+          </div>
+          <div style={{ display: activeTab === "dynamics" ? "block" : "none" }}>
+            <DynamicsPanel />
+          </div>
         </div>
       </main>
 
@@ -384,19 +445,17 @@ function ControlNetDrawingSection({
     setControlImage(null, null);
   };
 
-  // Initialize canvas
-  useState(() => {
-    setTimeout(() => {
-      const canvas = canvasRef.current;
-      if (canvas) {
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.fillStyle = "#000000";
-          ctx.fillRect(0, 0, canvasWidth, canvasHeight);
-        }
+  // Initialize canvas on mount
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (canvas) {
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, canvasWidth, canvasHeight);
       }
-    }, 100);
-  });
+    }
+  }, []);
 
   // Redraw when keypoints change
   useEffect(() => {
@@ -536,7 +595,7 @@ function ControlNetDrawingSection({
                   try {
                     const response = await invoke<{ success: boolean; control_base64?: string; error?: string }>(
                       "extract_control",
-                      { image_path: referenceImageUrl, control_type: controlType }
+                      { imagePath: referenceImageUrl, controlType: controlType }
                     );
                     if (response.success && response.control_base64) {
                       setControlImage(response.control_base64, response.control_base64);
@@ -592,14 +651,14 @@ function ControlNetDrawingSection({
 // ============================================================================
 
 function GeneratePanel() {
-  const { generate, setGenerate } = useAppStore();
-  const { prompt, imageSize, quality, result, error } = generate;
-  const [isLoading, setIsLoading] = useState(false);
+  // Selective store subscriptions to prevent re-renders from other panels
+  const generate = useAppStore(state => state.generate);
+  const setGenerate = useAppStore(state => state.setGenerate);
+  const { prompt, imageSize, quality, result, error, isLoading } = generate;
 
   const handleGenerate = async () => {
     if (!prompt.trim()) return;
-    setIsLoading(true);
-    setGenerate({ error: null, result: null });
+    setGenerate({ isLoading: true, error: null, result: null });
 
     try {
       const response = await invoke<{ success: boolean; url?: string; error?: string }>("generate_image", {
@@ -609,14 +668,12 @@ function GeneratePanel() {
       });
 
       if (response.success && response.url) {
-        setGenerate({ result: response.url });
+        setGenerate({ result: response.url, isLoading: false });
       } else {
-        setGenerate({ error: response.error || "Generation failed" });
+        setGenerate({ error: response.error || "Generation failed", isLoading: false });
       }
     } catch (err) {
-      setGenerate({ error: err instanceof Error ? err.message : "An error occurred" });
-    } finally {
-      setIsLoading(false);
+      setGenerate({ error: getErrorMessage(err), isLoading: false });
     }
   };
 
@@ -691,36 +748,31 @@ function GeneratePanel() {
 // ============================================================================
 
 function EditPanel() {
-  const { edit, setEdit } = useAppStore();
-  const { prompt, imageUrl, previewUrl, quality, result, error } = edit;
-  const [isLoading, setIsLoading] = useState(false);
+  // Selective store subscriptions to prevent re-renders from other panels
+  const edit = useAppStore(state => state.edit);
+  const setEdit = useAppStore(state => state.setEdit);
+  const { prompt, imageUrl, previewUrl, quality, result, error, isLoading } = edit;
 
-  const handleUpload = (filePath: string, base64: string, mimeType: string) => {
-    const dataUrl = `data:${mimeType};base64,${base64}`;
-    setEdit({ imageUrl: filePath, previewUrl: dataUrl, result: null, error: null });
-  };
+  const handleUpload = useImageUpload(setEdit, { result: null });
 
   const handleEdit = async () => {
     if (!prompt.trim() || !imageUrl) return;
-    setIsLoading(true);
-    setEdit({ error: null, result: null });
+    setEdit({ isLoading: true, error: null, result: null });
 
     try {
       const response = await invoke<{ success: boolean; url?: string; error?: string }>("edit_image", {
         prompt,
-        image_url: previewUrl || imageUrl,
+        imageUrl: previewUrl || imageUrl,
         quality,
       });
 
       if (response.success && response.url) {
-        setEdit({ result: response.url });
+        setEdit({ result: response.url, isLoading: false });
       } else {
-        setEdit({ error: response.error || "Edit failed" });
+        setEdit({ error: response.error || "Edit failed", isLoading: false });
       }
     } catch (err) {
-      setEdit({ error: err instanceof Error ? err.message : "An error occurred" });
-    } finally {
-      setIsLoading(false);
+      setEdit({ error: getErrorMessage(err), isLoading: false });
     }
   };
 
@@ -807,7 +859,7 @@ function EditPanel() {
         ) : (
           <div className="aspect-square border border-dashed border-[#18171a] flex items-center justify-center">
             <p className="text-[11px] text-[#3d3a38] tracking-wider">
-              {previewUrl ? "Ready to edit" : "Upload an image to begin"}
+              {isLoading ? "Editing..." : previewUrl ? "Ready to edit" : "Upload an image to begin"}
             </p>
           </div>
         )}
@@ -821,19 +873,16 @@ function EditPanel() {
 // ============================================================================
 
 function LayersPanel() {
-  const { layers, setLayers } = useAppStore();
-  const { imageUrl, previewUrl, numLayers, result, error } = layers;
-  const [isLoading, setIsLoading] = useState(false);
+  // Selective store subscriptions to prevent re-renders from other panels
+  const layers = useAppStore(state => state.layers);
+  const setLayers = useAppStore(state => state.setLayers);
+  const { imageUrl, previewUrl, numLayers, result, error, isLoading } = layers;
 
-  const handleUpload = (filePath: string, base64: string, mimeType: string) => {
-    const dataUrl = `data:${mimeType};base64,${base64}`;
-    setLayers({ imageUrl: filePath, previewUrl: dataUrl, result: null, error: null });
-  };
+  const handleUpload = useImageUpload(setLayers, { result: null });
 
   const handleDetect = async () => {
     if (!imageUrl) return;
-    setIsLoading(true);
-    setLayers({ error: null, result: null });
+    setLayers({ isLoading: true, error: null, result: null });
 
     try {
       const response = await invoke<{
@@ -841,19 +890,17 @@ function LayersPanel() {
         layers?: Array<{ url: string; label: string }>;
         error?: string;
       }>("detect_layers", {
-        image_url: previewUrl || imageUrl,
-        num_layers: numLayers,
+        imageUrl: previewUrl || imageUrl,
+        numLayers: numLayers,
       });
 
       if (response.success && response.layers) {
-        setLayers({ result: response.layers });
+        setLayers({ result: response.layers, isLoading: false });
       } else {
-        setLayers({ error: response.error || "Layer detection failed" });
+        setLayers({ error: response.error || "Layer detection failed", isLoading: false });
       }
     } catch (err) {
-      setLayers({ error: err instanceof Error ? err.message : "An error occurred" });
-    } finally {
-      setIsLoading(false);
+      setLayers({ error: getErrorMessage(err), isLoading: false });
     }
   };
 
@@ -944,7 +991,7 @@ function LayersPanel() {
           ) : (
             <div className="aspect-video border border-dashed border-[#18171a] flex items-center justify-center">
               <p className="text-[11px] text-[#3d3a38] tracking-wider">
-                {previewUrl ? "Click detect to decompose" : "Upload an image to begin"}
+                {isLoading ? "Detecting layers..." : previewUrl ? "Click detect to decompose" : "Upload an image to begin"}
               </p>
             </div>
           )}
@@ -959,19 +1006,16 @@ function LayersPanel() {
 // ============================================================================
 
 function DepthPanel() {
-  const { depth, setDepth } = useAppStore();
-  const { imageUrl, previewUrl, result, error } = depth;
-  const [isLoading, setIsLoading] = useState(false);
+  // Selective store subscriptions to prevent re-renders from other panels
+  const depth = useAppStore(state => state.depth);
+  const setDepth = useAppStore(state => state.setDepth);
+  const { imageUrl, previewUrl, result, error, isLoading } = depth;
 
-  const handleUpload = (filePath: string, base64: string, mimeType: string) => {
-    const dataUrl = `data:${mimeType};base64,${base64}`;
-    setDepth({ imageUrl: filePath, previewUrl: dataUrl, result: null, error: null });
-  };
+  const handleUpload = useImageUpload(setDepth, { result: null });
 
   const handleEstimate = async () => {
     if (!imageUrl) return;
-    setIsLoading(true);
-    setDepth({ error: null, result: null });
+    setDepth({ isLoading: true, error: null, result: null });
 
     try {
       const response = await invoke<{
@@ -984,16 +1028,14 @@ function DepthPanel() {
       });
 
       if (response.success && response.depth_map_base64) {
-        setDepth({ result: response.depth_map_base64 });
+        setDepth({ result: response.depth_map_base64, isLoading: false });
       } else {
-        setDepth({ error: response.error || "Depth estimation failed - no error details provided" });
+        setDepth({ error: response.error || "Depth estimation failed - no error details provided", isLoading: false });
       }
     } catch (err) {
       const errorMsg = getErrorMessage(err);
       console.error("Depth estimation error:", err);
-      setDepth({ error: `Depth estimation failed: ${errorMsg}` });
-    } finally {
-      setIsLoading(false);
+      setDepth({ error: `Depth estimation failed: ${errorMsg}`, isLoading: false });
     }
   };
 
@@ -1059,7 +1101,7 @@ function DepthPanel() {
         ) : (
           <div className="aspect-square border border-dashed border-[#18171a] flex items-center justify-center">
             <p className="text-[11px] text-[#3d3a38] tracking-wider">
-              {previewUrl ? "Ready to estimate depth" : "Upload an image to begin"}
+              {isLoading ? "Estimating depth..." : previewUrl ? "Ready to estimate depth" : "Upload an image to begin"}
             </p>
           </div>
         )}
@@ -1086,199 +1128,849 @@ function DepthPanel() {
 }
 
 // ============================================================================
-// Splat Panel - ML-SHARP 3D Gaussian Splatting
-// ============================================================================
+	// Splat Panel - ML-SHARP 3D Gaussian Splatting
+	// ============================================================================
 
-function SplatPanel() {
-  const { splat, setSplat } = useAppStore();
-  const { imageUrl, previewUrl, plyBase64, fileSizeMB, error } = splat;
-  const [isLoading, setIsLoading] = useState(false);
+	function SplatPanel() {
+	  // Selective store subscriptions to prevent re-renders from other panels
+	  const activeTab = useAppStore((state) => state.activeTab);
+	  const splat = useAppStore((state) => state.splat);
+	  const setSplat = useAppStore((state) => state.setSplat);
+	  const addSplatText = useAppStore((state) => state.addSplatText);
+	  const updateSplatText = useAppStore((state) => state.updateSplatText);
+	  const removeSplatText = useAppStore((state) => state.removeSplatText);
+	  const clearSplatText = useAppStore((state) => state.clearSplatText);
 
-  const handleUpload = (filePath: string, base64: string, mimeType: string) => {
-    const dataUrl = `data:${mimeType};base64,${base64}`;
-    setSplat({ imageUrl: filePath, previewUrl: dataUrl, plyBase64: null, plyUrl: null, fileSizeMB: null, error: null });
-  };
+	  const { imageUrl, previewUrl, plyBase64, plyUrl, fileSizeMB, textPlacements, error, successMessage, isLoading } = splat;
 
-  const handleGenerate = async () => {
-    if (!imageUrl) return;
-    setIsLoading(true);
-    setSplat({ error: null, plyBase64: null, plyUrl: null, fileSizeMB: null });
+	  const viewportRef = useRef<SplatViewportHandle | null>(null);
+	  const isMountedRef = useRef(true);
+	  const [viewportMode, setViewportMode] = useState<SplatViewportMode>("select");
+	  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
 
-    try {
-      const response = await invoke<{
-        success: boolean;
-        ply_url?: string;
-        ply_base64?: string;
-        file_size_mb?: number;
-        error?: string;
-      }>("generate_splat", {
-        imagePath: imageUrl, // Pass file path for local ML-SHARP
-      });
+	  const [pointSize, setPointSize] = useState(1.2);
+	  const [showGrid, setShowGrid] = useState(false);
+	  const [showAxes, setShowAxes] = useState(false);
+	  const [sceneStats, setSceneStats] = useState<SplatViewportSceneStats | null>(null);
+	  const didAutoSize = useRef(false);
+	  const successTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-      if (response.success && response.ply_base64) {
-        setSplat({
-          plyBase64: response.ply_base64,
-          plyUrl: response.ply_url || null,
-          fileSizeMB: response.file_size_mb || null,
-        });
-      } else {
-        setSplat({ error: response.error || "Splat generation failed - no error details provided" });
-      }
-    } catch (err) {
-      const errorMsg = getErrorMessage(err);
-      console.error("Splat generation error:", err);
-      setSplat({ error: `Splat generation failed: ${errorMsg}` });
-    } finally {
-      setIsLoading(false);
-    }
-  };
+	  // Cleanup on unmount
+	  useEffect(() => {
+	    isMountedRef.current = true;
+	    return () => {
+	      isMountedRef.current = false;
+	      if (successTimeoutRef.current) {
+	        clearTimeout(successTimeoutRef.current);
+	      }
+	    };
+	  }, []);
 
-  const handleDownload = () => {
-    if (!plyBase64) return;
-    // Handle both data URI format and raw base64
-    const base64Data = plyBase64.includes(",") ? plyBase64.split(",")[1] : plyBase64;
-    const blob = new Blob([Uint8Array.from(atob(base64Data), c => c.charCodeAt(0))], { type: "application/x-ply" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "gaussian_splat.ply";
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+	  const [draftText, setDraftText] = useState("SILMARIL");
+	  const [draftColor, setDraftColor] = useState("#c9a227");
+	  const [draftSize, setDraftSize] = useState(0.12);
+	  const [draftWeight, setDraftWeight] = useState(700);
+	  const [draftOpacity, setDraftOpacity] = useState(1);
+	  const [draftBillboard, setDraftBillboard] = useState(true);
+	  const [draftAlwaysOnTop, setDraftAlwaysOnTop] = useState(true);
 
-  return (
-    <div className="grid lg:grid-cols-2 gap-20">
-      {/* Input Side */}
-      <div className="space-y-10">
-        <SectionTitle>3D Gaussian Splatting</SectionTitle>
-        <p className="text-[11px] text-[#5a5550] -mt-6">
-          Local ML-SHARP — generates PLY splats on your Mac
-        </p>
+	  useEffect(() => {
+	    if (!sceneStats || didAutoSize.current) return;
+	    const suggested = Math.max(sceneStats.radius * 0.06, 0.06);
+	    setDraftSize(Number(suggested.toFixed(3)));
+	    didAutoSize.current = true;
+	  }, [sceneStats]);
 
-        {/* Image Upload */}
-        <div>
-          <FieldLabel>Source Image</FieldLabel>
-          <UploadButton
-            label={previewUrl ? "Change Image" : "Upload Image"}
-            accept="image"
-            onUpload={handleUpload}
-          />
-          {previewUrl && (
-            <div className="mt-4 relative">
-              <img
-                src={previewUrl}
-                alt="Source"
-                className="w-full aspect-square object-cover border border-[#18171a]"
-              />
-              <button
-                onClick={() => setSplat({ imageUrl: "", previewUrl: null, plyBase64: null, plyUrl: null, fileSizeMB: null })}
-                className="absolute top-2 right-2 w-6 h-6 bg-red-500/80 text-white text-[12px] rounded flex items-center justify-center"
-              >
-                ✕
-              </button>
-            </div>
-          )}
-        </div>
+	  useEffect(() => {
+	    if (selectedTextId && !textPlacements.some((t) => t.id === selectedTextId)) {
+	      setSelectedTextId(null);
+	    }
+	  }, [selectedTextId, textPlacements]);
 
-        <ActionButton onClick={handleGenerate} disabled={!imageUrl} loading={isLoading}>
-          Generate 3D Splat
-        </ActionButton>
+	  const selectedPlacement = useMemo(() => {
+	    if (!selectedTextId) return null;
+	    return textPlacements.find((t) => t.id === selectedTextId) ?? null;
+	  }, [selectedTextId, textPlacements]);
 
-        {error && <ErrorDisplay message={error} />}
-      </div>
+	  const inputClass =
+	    "w-full bg-[#0c0c0e] border border-[#18171a] px-3 py-2 text-[11px] text-[#b0a890] focus:outline-none focus:border-[#c9a227]/30";
 
-      {/* Output Side */}
-      <div className="space-y-6">
-        <SectionTitle>Generated Splat</SectionTitle>
-        {plyBase64 ? (
-          <div className="space-y-6">
-            {/* Success Card */}
-            <div className="border border-[#c9a227]/30 bg-[#c9a227]/5 p-6">
-              <div className="flex items-center gap-4 mb-4">
-                <div className="w-12 h-12 border border-[#c9a227]/50 flex items-center justify-center bg-[#0a0a0c]">
-                  <svg className="w-6 h-6 text-[#c9a227]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                  </svg>
-                </div>
-                <div>
-                  <h3 className="text-[13px] text-[#c9a227] tracking-wider">PLY File Ready</h3>
-                  <p className="text-[10px] text-[#5a5550]">3D Gaussian Splat generated successfully</p>
-                </div>
-              </div>
+	  const softButtonClass =
+	    "px-3 py-2 border border-[#18171a] text-[10px] tracking-[0.2em] uppercase text-[#807a70] hover:text-[#c9a227] hover:border-[#c9a227]/30 transition-colors";
 
-              {/* File Stats */}
-              <div className="grid grid-cols-2 gap-4 mb-6">
-                <div className="bg-[#0a0a0c] p-3 border border-[#18171a]">
-                  <p className="text-[9px] text-[#5a5550] uppercase tracking-wider mb-1">File Size</p>
-                  <p className="text-[14px] text-[#c9a227]">
-                    {fileSizeMB ? `${fileSizeMB.toFixed(2)} MB` : "—"}
-                  </p>
-                </div>
-                <div className="bg-[#0a0a0c] p-3 border border-[#18171a]">
-                  <p className="text-[9px] text-[#5a5550] uppercase tracking-wider mb-1">Format</p>
-                  <p className="text-[14px] text-[#c9a227]">PLY (Polygon)</p>
-                </div>
-              </div>
+	  const textSwatches = ["#c9a227", "#fffef5", "#d6d1c8", "#4ecdc4", "#ff6b6b"] as const;
 
-              {/* Download Button */}
-              <button
-                onClick={handleDownload}
-                className="w-full py-3 bg-[#c9a227] text-[#0a0a0c] text-[11px] tracking-[0.3em] uppercase font-medium hover:bg-[#d4b23a] transition-colors"
-              >
-                Download PLY File
-              </button>
-            </div>
+	  const handleUpload = useImageUpload(setSplat, { plyBase64: null, plyUrl: null, fileSizeMB: null, textPlacements: [] });
 
-            {/* Usage Instructions */}
-            <div className="border border-[#18171a] p-4 bg-[#08080a]">
-              <p className="text-[10px] text-[#5a5550] tracking-wider uppercase mb-2">How to View</p>
-              <ul className="text-[10px] text-[#7a7570] space-y-1">
-                <li>• Open in Blender with Gaussian Splat addon</li>
-                <li>• Use SuperSplat online viewer</li>
-                <li>• Import into Unity/Unreal with splat plugin</li>
-                <li>• View with any PLY-compatible 3D software</li>
-              </ul>
-            </div>
+	  const handleGenerate = async () => {
+	    if (!imageUrl) return;
+	    setViewportMode("select");
+	    setSelectedTextId(null);
+	    didAutoSize.current = false;
+	    setSceneStats(null);
+	    setSplat({ isLoading: true, error: null, plyBase64: null, plyUrl: null, fileSizeMB: null, textPlacements: [] });
 
-            {/* Source Preview */}
-            {previewUrl && (
-              <div>
-                <p className="text-[9px] text-[#5a5550] uppercase tracking-wider mb-2">Source Image</p>
-                <img src={previewUrl} alt="Source" className="w-32 aspect-square object-cover border border-[#18171a]" />
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="aspect-square border border-dashed border-[#18171a] flex flex-col items-center justify-center gap-4">
-            <div className="w-16 h-16 border border-[#18171a] flex items-center justify-center">
-              <svg className="w-8 h-8 text-[#3d3a38]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-              </svg>
-            </div>
-            <p className="text-[11px] text-[#3d3a38] tracking-wider">
-              {previewUrl ? "Ready to generate 3D splat" : "Upload an image to begin"}
-            </p>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
+	    try {
+	      const response = await invoke<{
+	        success: boolean;
+	        ply_url?: string;
+	        ply_base64?: string;
+	        file_size_mb?: number;
+	        error?: string;
+	      }>("generate_splat", {
+	        imagePath: imageUrl, // Pass file path for local ML-SHARP
+	      });
+
+	      if (response.success && response.ply_base64) {
+	        setSplat({
+	          plyBase64: response.ply_base64,
+	          plyUrl: response.ply_url || null,
+	          fileSizeMB: response.file_size_mb || null,
+	          isLoading: false,
+	        });
+	      } else {
+	        setSplat({
+	          error: response.error || "Splat generation failed - no error details provided",
+	          isLoading: false,
+	        });
+	      }
+	    } catch (err) {
+	      const errorMsg = getErrorMessage(err);
+	      console.error("Splat generation error:", err);
+	      setSplat({ error: `Splat generation failed: ${errorMsg}`, isLoading: false });
+	    }
+	  };
+
+	  const handleClearAll = () => {
+	    setViewportMode("select");
+	    setSelectedTextId(null);
+	    didAutoSize.current = false;
+	    setSceneStats(null);
+	    setSplat({
+	      imageUrl: "",
+	      previewUrl: null,
+	      plyBase64: null,
+	      plyUrl: null,
+	      fileSizeMB: null,
+	      textPlacements: [],
+	      error: null,
+	      isLoading: false,
+	    });
+	  };
+
+	  const handleDownloadPly = async () => {
+	    // Prefer reading from file path (plyUrl) for large files
+	    // Fall back to base64 if file path not available
+	    if (!plyUrl && !plyBase64) return;
+	    try {
+	      let blob: Blob;
+	      
+	      if (plyUrl) {
+	        // Read directly from file system - handles large files better
+	        const fileData = await readFile(plyUrl);
+	        blob = new Blob([fileData], { type: "application/octet-stream" });
+	      } else if (plyBase64) {
+	        // Fallback: decode base64 directly
+	        const base64Match = plyBase64.match(/^data:[^;]+;base64,(.+)$/);
+	        if (!base64Match) {
+	          throw new Error("Invalid base64 data URL format");
+	        }
+	        const base64Data = base64Match[1];
+	        const binaryString = atob(base64Data);
+	        const bytes = new Uint8Array(binaryString.length);
+	        for (let i = 0; i < binaryString.length; i++) {
+	          bytes[i] = binaryString.charCodeAt(i);
+	        }
+	        blob = new Blob([bytes], { type: "application/octet-stream" });
+	      } else {
+	        return;
+	      }
+	      
+	      const url = URL.createObjectURL(blob);
+	      const a = document.createElement("a");
+	      a.href = url;
+	      a.download = "gaussian_splat.ply";
+	      a.click();
+	      URL.revokeObjectURL(url);
+	      
+	      // Show success message and auto-clear after 3 seconds
+	      setSplat({ successMessage: "PLY downloaded successfully", error: null });
+	      if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
+	      successTimeoutRef.current = setTimeout(() => {
+	        if (isMountedRef.current) setSplat({ successMessage: null });
+	      }, 3000);
+	    } catch (err) {
+	      setSplat({ error: `Download failed: ${getErrorMessage(err)}`, successMessage: null });
+	    }
+	  };
+
+	  const handleDownloadSnapshot = () => {
+	    const dataUrl = viewportRef.current?.takeSnapshotPngDataUrl();
+	    if (!dataUrl) return;
+	    const a = document.createElement("a");
+	    a.href = dataUrl;
+	    a.download = "splat_scene.png";
+	    a.click();
+	    
+	    // Show success message and auto-clear after 3 seconds
+	    setSplat({ successMessage: "Snapshot saved", error: null });
+	    if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
+	    successTimeoutRef.current = setTimeout(() => {
+	      if (isMountedRef.current) setSplat({ successMessage: null });
+	    }, 3000);
+	  };
+
+	  const normalizeTextPlacement = (raw: unknown): TextPlacement | null => {
+	    if (!raw || typeof raw !== "object") return null;
+	    const obj = raw as Record<string, unknown>;
+
+	    const id =
+	      typeof obj.id === "string"
+	        ? obj.id
+	        : typeof crypto !== "undefined" && "randomUUID" in crypto
+	          ? crypto.randomUUID()
+	          : `text_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+
+	    const text = typeof obj.text === "string" ? obj.text : "Text";
+
+	    const positionObj = (obj.position && typeof obj.position === "object" ? (obj.position as Record<string, unknown>) : {}) as Record<string, unknown>;
+	    const x = typeof positionObj.x === "number" ? positionObj.x : 0;
+	    const y = typeof positionObj.y === "number" ? positionObj.y : 0;
+	    const z = typeof positionObj.z === "number" ? positionObj.z : 0;
+
+	    const styleObj = (obj.style && typeof obj.style === "object" ? (obj.style as Record<string, unknown>) : {}) as Record<string, unknown>;
+	    const fontSize = typeof styleObj.fontSize === "number" ? styleObj.fontSize : draftSize;
+	    const color = typeof styleObj.color === "string" ? styleObj.color : "#c9a227";
+	    const fontWeight = typeof styleObj.fontWeight === "number" ? styleObj.fontWeight : 700;
+	    const opacity = typeof styleObj.opacity === "number" ? styleObj.opacity : 1;
+
+	    const billboard = typeof obj.billboard === "boolean" ? obj.billboard : true;
+	    const alwaysOnTop = typeof obj.alwaysOnTop === "boolean" ? obj.alwaysOnTop : true;
+	    const visible = typeof obj.visible === "boolean" ? obj.visible : true;
+	    const startTime = typeof obj.startTime === "number" ? obj.startTime : 0;
+	    const endTime = typeof obj.endTime === "number" ? obj.endTime : 9999;
+
+	    return {
+	      id,
+	      text,
+	      position: { x, y, z },
+	      style: { fontSize, color, fontWeight, opacity },
+	      billboard,
+	      alwaysOnTop,
+	      visible,
+	      startTime,
+	      endTime,
+	    };
+	  };
+
+	  const handleExportAnnotations = () => {
+	    const payload = {
+	      version: 1,
+	      createdAt: new Date().toISOString(),
+	      plyUrl,
+	      annotations: textPlacements,
+	    };
+	    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+	    const url = URL.createObjectURL(blob);
+	    const a = document.createElement("a");
+	    a.href = url;
+	    a.download = "splat_annotations.json";
+	    a.click();
+	    URL.revokeObjectURL(url);
+	  };
+
+	  const handleImportAnnotations = async () => {
+	    await handleFileUpload(
+	      [{ name: "Annotations", extensions: ["json"] }],
+	      (_filePath, base64) => {
+	        try {
+	          const jsonText = base64ToUtf8(base64);
+	          const parsed = JSON.parse(jsonText) as unknown;
+	          const rawArray = Array.isArray(parsed)
+	            ? parsed
+	            : parsed && typeof parsed === "object" && "annotations" in (parsed as Record<string, unknown>)
+	              ? (parsed as Record<string, unknown>).annotations
+	              : null;
+
+	          const annotations = Array.isArray(rawArray) ? rawArray.map(normalizeTextPlacement).filter(Boolean) : [];
+	          setSplat({ textPlacements: annotations as TextPlacement[], error: null });
+	        } catch (err) {
+	          setSplat({ error: `Failed to import annotations: ${getErrorMessage(err)}` });
+	        }
+	      },
+	      (err) => setSplat({ error: err })
+	    );
+	  };
+
+	  const createTextPlacement = (position: { x: number; y: number; z: number }) => {
+	    const id =
+	      typeof crypto !== "undefined" && "randomUUID" in crypto
+	        ? crypto.randomUUID()
+	        : `text_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+
+	    const placement: TextPlacement = {
+	      id,
+	      text: draftText.trim() || "Text",
+	      position,
+	      style: {
+	        fontSize: draftSize,
+	        color: draftColor,
+	        fontWeight: draftWeight,
+	        opacity: draftOpacity,
+	      },
+	      billboard: draftBillboard,
+	      alwaysOnTop: draftAlwaysOnTop,
+	      visible: true,
+	      startTime: 0,
+	      endTime: 9999,
+	    };
+
+	    addSplatText(placement);
+	    setSelectedTextId(id);
+	    return id;
+	  };
+
+	  const handleAddAtCenter = () => {
+	    if (!sceneStats) return;
+	    createTextPlacement(sceneStats.center);
+	  };
+
+	  const handleStartPlaceMode = () => {
+	    if (!plyBase64) return;
+	    setViewportMode("place");
+	  };
+
+	  const handleViewportPlace = (position: { x: number; y: number; z: number }) => {
+	    createTextPlacement(position);
+	    setViewportMode("select");
+	  };
+
+	  const handleViewportMove = (id: string, position: { x: number; y: number; z: number }) => {
+	    updateSplatText(id, { position });
+	  };
+
+	  const handleNudgeSelected = (dx: number, dy: number, dz: number) => {
+	    if (!selectedPlacement) return;
+	    updateSplatText(selectedPlacement.id, {
+	      position: {
+	        x: selectedPlacement.position.x + dx,
+	        y: selectedPlacement.position.y + dy,
+	        z: selectedPlacement.position.z + dz,
+	      },
+	    });
+	  };
+
+	  return (
+	    <div className="grid lg:grid-cols-[420px,1fr] gap-16">
+	      {/* Sidebar */}
+	      <div className="space-y-10">
+	        <div>
+	          <SectionTitle>3D Gaussian Splats</SectionTitle>
+	          <p className="text-[11px] text-[#5a5550] -mt-6">Generate a splat, then place polished 3D text directly in the scene.</p>
+	        </div>
+
+	        {/* Source */}
+	        <div className="border border-[#18171a] bg-[#08080a] p-6 space-y-5">
+	          <div className="flex items-center justify-between">
+	            <p className="text-[10px] tracking-[0.3em] uppercase text-[#5a5550]">Source</p>
+	            {(previewUrl || plyBase64) && (
+	              <button onClick={handleClearAll} className="text-[10px] tracking-[0.25em] uppercase text-[#3d3a38] hover:text-red-400">
+	                Clear
+	              </button>
+	            )}
+	          </div>
+
+	          <div>
+	            <FieldLabel>Image</FieldLabel>
+	            <UploadButton label={previewUrl ? "Change Image" : "Upload Image"} accept="image" onUpload={handleUpload} />
+	          </div>
+
+	          {previewUrl && (
+	            <div className="relative">
+	              <img src={previewUrl} alt="Source" className="w-full aspect-square object-cover border border-[#18171a]" />
+	              <button
+	                onClick={() => setSplat({ imageUrl: "", previewUrl: null })}
+	                className="absolute top-2 right-2 w-6 h-6 bg-red-500/80 text-white text-[12px] flex items-center justify-center"
+	              >
+	                ✕
+	              </button>
+	            </div>
+	          )}
+
+	          <ActionButton onClick={handleGenerate} disabled={!imageUrl} loading={isLoading}>
+	            Generate 3D Splat
+	          </ActionButton>
+
+	          {error && <ErrorDisplay message={error} />}
+	          {successMessage && (
+	            <div className="p-3 border border-green-800/50 bg-green-900/20 text-green-400 text-[11px]">
+	              {successMessage}
+	            </div>
+	          )}
+	        </div>
+
+	        {/* Export */}
+	        <div className="border border-[#18171a] bg-[#08080a] p-6 space-y-5">
+	          <p className="text-[10px] tracking-[0.3em] uppercase text-[#5a5550]">Export</p>
+
+	          <div className="grid grid-cols-2 gap-3">
+	            <button onClick={handleDownloadPly} disabled={!plyBase64 && !plyUrl} className={`${softButtonClass} ${!plyBase64 && !plyUrl ? "opacity-40 cursor-not-allowed" : ""}`}>
+	              Download PLY
+	            </button>
+	            <button onClick={handleExportAnnotations} disabled={!textPlacements.length} className={`${softButtonClass} ${!textPlacements.length ? "opacity-40 cursor-not-allowed" : ""}`}>
+	              Annotations JSON
+	            </button>
+	          </div>
+
+	          <div className="grid grid-cols-2 gap-3">
+	            <button onClick={handleImportAnnotations} disabled={!plyBase64} className={`${softButtonClass} ${!plyBase64 ? "opacity-40 cursor-not-allowed" : ""}`}>
+	              Import JSON
+	            </button>
+	            <button onClick={() => clearSplatText()} disabled={!textPlacements.length} className={`${softButtonClass} ${!textPlacements.length ? "opacity-40 cursor-not-allowed" : ""}`}>
+	              Clear Text
+	            </button>
+	          </div>
+
+	          <div className="grid grid-cols-2 gap-4">
+	            <div className="border border-[#18171a] bg-[#0a0a0c] p-3">
+	              <p className="text-[9px] text-[#5a5550] uppercase tracking-wider mb-1">File Size</p>
+	              <p className="text-[14px] text-[#c9a227]">{fileSizeMB ? `${fileSizeMB.toFixed(2)} MB` : "—"}</p>
+	            </div>
+	            <div className="border border-[#18171a] bg-[#0a0a0c] p-3">
+	              <p className="text-[9px] text-[#5a5550] uppercase tracking-wider mb-1">Labels</p>
+	              <p className="text-[14px] text-[#c9a227]">{textPlacements.length}</p>
+	            </div>
+	          </div>
+	        </div>
+
+	        {/* Text */}
+	        <div className="border border-[#18171a] bg-[#08080a] p-6 space-y-6">
+	          <div className="flex items-center justify-between">
+	            <p className="text-[10px] tracking-[0.3em] uppercase text-[#5a5550]">3D Text</p>
+	            {viewportMode === "place" && (
+	              <button onClick={() => setViewportMode("select")} className="text-[10px] tracking-[0.25em] uppercase text-[#c9a227]">
+	                Placing…
+	              </button>
+	            )}
+	          </div>
+
+	          {/* Composer */}
+	          <div className="space-y-4">
+	            <div>
+	              <FieldLabel>Text</FieldLabel>
+	              <input value={draftText} onChange={(e) => setDraftText(e.target.value)} className={inputClass} placeholder="Type something minimal and timeless…" />
+	            </div>
+
+		              <div className="grid grid-cols-[1fr,90px] gap-3">
+		              <div>
+		                <FieldLabel>Size</FieldLabel>
+	                <input
+	                  type="range"
+	                  min="0.02"
+	                  max="2"
+	                  step="0.01"
+	                  value={draftSize}
+	                  onChange={(e) => setDraftSize(Number(e.target.value))}
+	                  className="w-full"
+	                />
+	                <div className="mt-1 text-[10px] text-[#5a5550] tracking-wider">{draftSize.toFixed(3)}</div>
+	              </div>
+	              <div>
+	                <FieldLabel>Color</FieldLabel>
+	                <input
+	                  type="color"
+	                  value={draftColor}
+	                  onChange={(e) => setDraftColor(e.target.value)}
+	                  className="w-full h-[38px] bg-[#0c0c0e] border border-[#18171a]"
+	                />
+		              </div>
+		            </div>
+
+		            <div className="grid grid-cols-2 gap-3">
+		              <div>
+		                <FieldLabel>Weight</FieldLabel>
+		                <div className="grid grid-cols-2 gap-2">
+		                  <button
+		                    onClick={() => setDraftWeight(400)}
+		                    className={`px-3 py-2 border text-[10px] tracking-[0.22em] uppercase transition-colors ${
+		                      draftWeight < 600
+		                        ? "border-[#c9a227]/30 text-[#c9a227] bg-[#c9a227]/5"
+		                        : "border-[#18171a] text-[#807a70] hover:text-[#c9a227] hover:border-[#c9a227]/30"
+		                    }`}
+		                  >
+		                    Regular
+		                  </button>
+		                  <button
+		                    onClick={() => setDraftWeight(700)}
+		                    className={`px-3 py-2 border text-[10px] tracking-[0.22em] uppercase transition-colors ${
+		                      draftWeight >= 600
+		                        ? "border-[#c9a227]/30 text-[#c9a227] bg-[#c9a227]/5"
+		                        : "border-[#18171a] text-[#807a70] hover:text-[#c9a227] hover:border-[#c9a227]/30"
+		                    }`}
+		                  >
+		                    Bold
+		                  </button>
+		                </div>
+		              </div>
+		              <div>
+		                <FieldLabel>Swatches</FieldLabel>
+		                <div className="flex items-center gap-2">
+		                  {textSwatches.map((c) => (
+		                    <button
+		                      key={c}
+		                      onClick={() => setDraftColor(c)}
+		                      className={`w-8 h-8 border transition-colors ${
+		                        draftColor.toLowerCase() === c ? "border-[#c9a227]" : "border-[#18171a] hover:border-[#c9a227]/30"
+		                      }`}
+		                      style={{ backgroundColor: c }}
+		                      aria-label={`Set color ${c}`}
+		                    />
+		                  ))}
+		                </div>
+		              </div>
+		            </div>
+
+		            <div className="grid grid-cols-2 gap-3">
+		              <div className="border border-[#18171a] bg-[#0a0a0c] p-3">
+		                <div className="flex items-center justify-between">
+	                  <p className="text-[9px] tracking-[0.25em] uppercase text-[#5a5550]">Billboard</p>
+	                  <input type="checkbox" checked={draftBillboard} onChange={(e) => setDraftBillboard(e.target.checked)} />
+	                </div>
+	                <p className="mt-2 text-[10px] text-[#7a7570]">Always faces the camera.</p>
+	              </div>
+	              <div className="border border-[#18171a] bg-[#0a0a0c] p-3">
+	                <div className="flex items-center justify-between">
+	                  <p className="text-[9px] tracking-[0.25em] uppercase text-[#5a5550]">On Top</p>
+	                  <input type="checkbox" checked={draftAlwaysOnTop} onChange={(e) => setDraftAlwaysOnTop(e.target.checked)} />
+	                </div>
+	                <p className="mt-2 text-[10px] text-[#7a7570]">Renders above the splat.</p>
+	              </div>
+	            </div>
+
+	            <div>
+	              <div className="flex justify-between text-[10px] text-[#5a5550] mb-1">
+	                <span>Opacity</span>
+	                <span>{Math.round(draftOpacity * 100)}%</span>
+	              </div>
+	              <input type="range" min="0.1" max="1" step="0.05" value={draftOpacity} onChange={(e) => setDraftOpacity(Number(e.target.value))} className="w-full" />
+	            </div>
+
+	            <div className="grid grid-cols-2 gap-3">
+	              <button onClick={handleAddAtCenter} disabled={!plyBase64 || !sceneStats} className={`${softButtonClass} ${!plyBase64 || !sceneStats ? "opacity-40 cursor-not-allowed" : ""}`}>
+	                Add at Center
+	              </button>
+	              <button onClick={handleStartPlaceMode} disabled={!plyBase64} className={`${softButtonClass} ${!plyBase64 ? "opacity-40 cursor-not-allowed" : ""}`}>
+	                Place in Viewport
+	              </button>
+	            </div>
+	          </div>
+
+	          {/* List */}
+	          <div className="space-y-2">
+	            {textPlacements.length === 0 ? (
+	              <div className="border border-dashed border-[#18171a] bg-[#0a0a0c] p-4">
+	                <p className="text-[10px] tracking-[0.25em] uppercase text-[#3d3a38] mb-2">No Labels Yet</p>
+	                <p className="text-[11px] text-[#7a7570] leading-relaxed">
+	                  Add a label, then drag it in the viewport. Export annotations to reuse later.
+	                </p>
+	              </div>
+	            ) : (
+	              textPlacements.map((t) => {
+	                const active = t.id === selectedTextId;
+	                return (
+	                  <div key={t.id} className={`border ${active ? "border-[#c9a227]/30 bg-[#c9a227]/5" : "border-[#18171a] bg-[#0a0a0c]"} p-3`}>
+	                    <div className="flex items-start justify-between gap-3">
+	                      <button
+	                        onClick={() => setSelectedTextId(t.id)}
+	                        className="flex-1 text-left"
+	                      >
+	                        <div className="flex items-center gap-2">
+	                          <span className="inline-block w-2.5 h-2.5" style={{ backgroundColor: t.style.color }} />
+	                          <p className="text-[12px] text-[#f0ebe0] leading-snug line-clamp-2">{t.text || "Untitled"}</p>
+	                        </div>
+	                        <p className="mt-1 text-[9px] tracking-[0.22em] uppercase text-[#5a5550]">
+	                          {t.visible === false ? "Hidden · " : ""}
+	                          {t.billboard ? "Billboard" : "3D"} · size {t.style.fontSize.toFixed(3)}
+	                        </p>
+	                      </button>
+
+	                      <div className="flex items-center gap-2">
+	                        <button
+	                          onClick={() => updateSplatText(t.id, { visible: !(t.visible !== false) })}
+	                          className="px-2 py-1 border border-[#18171a] text-[9px] tracking-[0.2em] uppercase text-[#807a70] hover:text-[#c9a227] hover:border-[#c9a227]/30"
+	                        >
+	                          {t.visible === false ? "Show" : "Hide"}
+	                        </button>
+	                        <button
+	                          onClick={() => {
+	                            if (selectedTextId === t.id) setSelectedTextId(null);
+	                            removeSplatText(t.id);
+	                          }}
+	                          className="px-2 py-1 border border-[#18171a] text-[9px] tracking-[0.2em] uppercase text-[#807a70] hover:text-red-400 hover:border-red-500/30"
+	                        >
+	                          Delete
+	                        </button>
+	                      </div>
+	                    </div>
+	                  </div>
+	                );
+	              })
+	            )}
+	          </div>
+
+	          {/* Selected */}
+	          {selectedPlacement && (
+	            <div className="border border-[#18171a] bg-[#0a0a0c] p-5 space-y-4">
+	              <p className="text-[10px] tracking-[0.3em] uppercase text-[#5a5550]">Selected</p>
+
+	              <div>
+	                <FieldLabel>Text</FieldLabel>
+	                <input
+	                  value={selectedPlacement.text}
+	                  onChange={(e) => updateSplatText(selectedPlacement.id, { text: e.target.value })}
+	                  className={inputClass}
+	                />
+	              </div>
+
+	              <div className="grid grid-cols-[1fr,90px] gap-3">
+	                <div>
+	                  <FieldLabel>Size</FieldLabel>
+	                  <input
+	                    type="range"
+	                    min="0.02"
+	                    max="2"
+	                    step="0.01"
+	                    value={selectedPlacement.style.fontSize}
+	                    onChange={(e) => updateSplatText(selectedPlacement.id, { style: { fontSize: Number(e.target.value) } })}
+	                    className="w-full"
+	                  />
+	                  <div className="mt-1 text-[10px] text-[#5a5550] tracking-wider">{selectedPlacement.style.fontSize.toFixed(3)}</div>
+	                </div>
+	                <div>
+	                  <FieldLabel>Color</FieldLabel>
+	                  <input
+	                    type="color"
+	                    value={selectedPlacement.style.color}
+	                    onChange={(e) => updateSplatText(selectedPlacement.id, { style: { color: e.target.value } })}
+	                    className="w-full h-[38px] bg-[#0c0c0e] border border-[#18171a]"
+	                  />
+	                </div>
+		              </div>
+
+		              <div className="grid grid-cols-2 gap-3">
+		                <div>
+		                  <FieldLabel>Weight</FieldLabel>
+		                  <div className="grid grid-cols-2 gap-2">
+		                    <button
+		                      onClick={() => updateSplatText(selectedPlacement.id, { style: { fontWeight: 400 } })}
+		                      className={`px-3 py-2 border text-[10px] tracking-[0.22em] uppercase transition-colors ${
+		                        selectedPlacement.style.fontWeight < 600
+		                          ? "border-[#c9a227]/30 text-[#c9a227] bg-[#c9a227]/5"
+		                          : "border-[#18171a] text-[#807a70] hover:text-[#c9a227] hover:border-[#c9a227]/30"
+		                      }`}
+		                    >
+		                      Regular
+		                    </button>
+		                    <button
+		                      onClick={() => updateSplatText(selectedPlacement.id, { style: { fontWeight: 700 } })}
+		                      className={`px-3 py-2 border text-[10px] tracking-[0.22em] uppercase transition-colors ${
+		                        selectedPlacement.style.fontWeight >= 600
+		                          ? "border-[#c9a227]/30 text-[#c9a227] bg-[#c9a227]/5"
+		                          : "border-[#18171a] text-[#807a70] hover:text-[#c9a227] hover:border-[#c9a227]/30"
+		                      }`}
+		                    >
+		                      Bold
+		                    </button>
+		                  </div>
+		                </div>
+		                <div>
+		                  <FieldLabel>Swatches</FieldLabel>
+		                  <div className="flex items-center gap-2">
+		                    {textSwatches.map((c) => (
+		                      <button
+		                        key={c}
+		                        onClick={() => updateSplatText(selectedPlacement.id, { style: { color: c } })}
+		                        className={`w-8 h-8 border transition-colors ${
+		                          selectedPlacement.style.color.toLowerCase() === c
+		                            ? "border-[#c9a227]"
+		                            : "border-[#18171a] hover:border-[#c9a227]/30"
+		                        }`}
+		                        style={{ backgroundColor: c }}
+		                        aria-label={`Set color ${c}`}
+		                      />
+		                    ))}
+		                  </div>
+		                </div>
+		              </div>
+
+		              <div>
+		                <div className="flex justify-between text-[10px] text-[#5a5550] mb-1">
+		                  <span>Opacity</span>
+		                  <span>{Math.round(selectedPlacement.style.opacity * 100)}%</span>
+		                </div>
+	                <input
+	                  type="range"
+	                  min="0.1"
+	                  max="1"
+	                  step="0.05"
+	                  value={selectedPlacement.style.opacity}
+	                  onChange={(e) => updateSplatText(selectedPlacement.id, { style: { opacity: Number(e.target.value) } })}
+	                  className="w-full"
+	                />
+	              </div>
+
+	              <div className="grid grid-cols-2 gap-3">
+	                <div className="border border-[#18171a] bg-[#08080a] p-3">
+	                  <div className="flex items-center justify-between">
+	                    <p className="text-[9px] tracking-[0.25em] uppercase text-[#5a5550]">Billboard</p>
+	                    <input
+	                      type="checkbox"
+	                      checked={selectedPlacement.billboard}
+	                      onChange={(e) => updateSplatText(selectedPlacement.id, { billboard: e.target.checked })}
+	                    />
+	                  </div>
+	                  <p className="mt-2 text-[10px] text-[#7a7570]">Always faces the camera.</p>
+	                </div>
+	                <div className="border border-[#18171a] bg-[#08080a] p-3">
+	                  <div className="flex items-center justify-between">
+	                    <p className="text-[9px] tracking-[0.25em] uppercase text-[#5a5550]">On Top</p>
+	                    <input
+	                      type="checkbox"
+	                      checked={selectedPlacement.alwaysOnTop}
+	                      onChange={(e) => updateSplatText(selectedPlacement.id, { alwaysOnTop: e.target.checked })}
+	                    />
+	                  </div>
+	                  <p className="mt-2 text-[10px] text-[#7a7570]">Renders above the splat.</p>
+	                </div>
+	              </div>
+
+	              <div>
+	                <FieldLabel>Position</FieldLabel>
+		                <div className="grid grid-cols-3 gap-2">
+		                  {(["x", "y", "z"] as const).map((axis) => (
+		                    <input
+		                      key={axis}
+		                      type="number"
+		                      step="0.01"
+		                      value={selectedPlacement.position[axis]}
+		                      onChange={(e) => {
+		                        const value = Number(e.target.value);
+		                        if (axis === "x") updateSplatText(selectedPlacement.id, { position: { x: value } });
+		                        else if (axis === "y") updateSplatText(selectedPlacement.id, { position: { y: value } });
+		                        else updateSplatText(selectedPlacement.id, { position: { z: value } });
+		                      }}
+		                      className={inputClass}
+		                    />
+		                  ))}
+		                </div>
+	                <div className="grid grid-cols-3 gap-2 mt-2">
+	                  <button onClick={() => handleNudgeSelected(-0.03, 0, 0)} className={softButtonClass}>−X</button>
+	                  <button onClick={() => handleNudgeSelected(0, 0.03, 0)} className={softButtonClass}>+Y</button>
+	                  <button onClick={() => handleNudgeSelected(0, 0, 0.03)} className={softButtonClass}>+Z</button>
+	                </div>
+	                <div className="grid grid-cols-3 gap-2 mt-2">
+	                  <button onClick={() => handleNudgeSelected(0.03, 0, 0)} className={softButtonClass}>+X</button>
+	                  <button onClick={() => handleNudgeSelected(0, -0.03, 0)} className={softButtonClass}>−Y</button>
+	                  <button onClick={() => handleNudgeSelected(0, 0, -0.03)} className={softButtonClass}>−Z</button>
+	                </div>
+	              </div>
+	            </div>
+	          )}
+	        </div>
+	      </div>
+
+	      {/* Viewport */}
+	      <div className="space-y-6">
+	        <div className="flex items-center justify-between">
+	          <SectionTitle>Scene</SectionTitle>
+	          <div className="flex items-center gap-2">
+	            <button onClick={() => viewportRef.current?.resetView()} className={softButtonClass}>
+	              Reset View
+	            </button>
+	            <button onClick={() => viewportRef.current?.focusSelected()} disabled={!selectedTextId} className={`${softButtonClass} ${!selectedTextId ? "opacity-40 cursor-not-allowed" : ""}`}>
+	              Focus
+	            </button>
+	            <button onClick={handleDownloadSnapshot} disabled={!plyBase64} className={`${softButtonClass} ${!plyBase64 ? "opacity-40 cursor-not-allowed" : ""}`}>
+	              Snapshot
+	            </button>
+	          </div>
+	        </div>
+
+	        <div className="border border-[#18171a] bg-[#08080a] h-[560px] overflow-hidden relative">
+	          <SplatViewport
+	            ref={viewportRef}
+	            active={activeTab === "splat"}
+	            plyBase64={plyBase64}
+	            plyUrl={plyUrl}
+	            textPlacements={textPlacements}
+	            selectedTextId={selectedTextId}
+	            mode={viewportMode}
+	            pointSize={pointSize}
+	            showGrid={showGrid}
+	            showAxes={showAxes}
+	            onSelectTextId={setSelectedTextId}
+	            onMoveText={handleViewportMove}
+	            onPlace={handleViewportPlace}
+	            onSceneStats={(stats) => setSceneStats(stats)}
+	          />
+	        </div>
+
+	        <div className="border border-[#18171a] bg-[#08080a] p-5 grid md:grid-cols-3 gap-6">
+	          <div>
+	            <p className="text-[10px] tracking-[0.28em] uppercase text-[#5a5550] mb-3">Viewport</p>
+	            <div className="space-y-3">
+	              <div className="flex items-center justify-between">
+	                <span className="text-[11px] text-[#7a7570]">Grid</span>
+	                <input type="checkbox" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} />
+	              </div>
+	              <div className="flex items-center justify-between">
+	                <span className="text-[11px] text-[#7a7570]">Axes</span>
+	                <input type="checkbox" checked={showAxes} onChange={(e) => setShowAxes(e.target.checked)} />
+	              </div>
+	            </div>
+	          </div>
+
+	          <div>
+	            <p className="text-[10px] tracking-[0.28em] uppercase text-[#5a5550] mb-3">Point Size</p>
+	            <input type="range" min="0.5" max="4" step="0.1" value={pointSize} onChange={(e) => setPointSize(Number(e.target.value))} className="w-full" />
+	            <div className="mt-2 text-[10px] text-[#5a5550] tracking-wider">{pointSize.toFixed(1)} px</div>
+	          </div>
+
+	          <div>
+	            <p className="text-[10px] tracking-[0.28em] uppercase text-[#5a5550] mb-3">Placement</p>
+	            <div className="border border-[#18171a] bg-[#0a0a0c] p-4">
+	              <p className="text-[11px] text-[#7a7570] leading-relaxed">
+	                {viewportMode === "place"
+	                  ? "Double‑click in the viewport to place your next label."
+	                  : "Click a label to select. Drag the gizmo to move it."}
+	              </p>
+	              {viewportMode === "place" && (
+	                <button onClick={() => setViewportMode("select")} className="mt-3 w-full py-2 border border-[#c9a227]/30 text-[10px] tracking-[0.25em] uppercase text-[#c9a227] hover:bg-[#c9a227]/10">
+	                  Cancel Place Mode
+	                </button>
+	              )}
+	            </div>
+	          </div>
+	        </div>
+	      </div>
+	    </div>
+	  );
+	}
 
 // ============================================================================
 // Music Panel - ElevenLabs Music Generation
 // ============================================================================
 
 function MusicPanel() {
-  const { music, setMusic } = useAppStore();
-  const { prompt, lyrics, duration, mode, result, error } = music;
-  const [isLoading, setIsLoading] = useState(false);
+  // Selective store subscriptions to prevent re-renders from other panels
+  const music = useAppStore(state => state.music);
+  const setMusic = useAppStore(state => state.setMusic);
+  const { prompt, lyrics, duration, mode, result, error, isLoading } = music;
   const audioRef = useRef<HTMLAudioElement>(null);
 
   const handleGenerate = async () => {
     if (!prompt.trim()) return;
-    setIsLoading(true);
-    setMusic({ error: null, result: null });
+    setMusic({ isLoading: true, error: null, result: null });
 
     try {
       const response = await invoke<{ success: boolean; audio_url?: string; error?: string }>("generate_music", {
@@ -1288,14 +1980,12 @@ function MusicPanel() {
       });
 
       if (response.success && response.audio_url) {
-        setMusic({ result: response.audio_url });
+        setMusic({ result: response.audio_url, isLoading: false });
       } else {
-        setMusic({ error: response.error || "Music generation failed" });
+        setMusic({ error: response.error || "Music generation failed", isLoading: false });
       }
     } catch (err) {
-      setMusic({ error: err instanceof Error ? err.message : "An error occurred" });
-    } finally {
-      setIsLoading(false);
+      setMusic({ error: getErrorMessage(err), isLoading: false });
     }
   };
 
@@ -1463,7 +2153,7 @@ function MusicPanel() {
               </svg>
             </div>
             <p className="text-[11px] text-[#3d3a38] tracking-wider">
-              Describe your music to generate
+              {isLoading ? "Generating music..." : "Describe your music to generate"}
             </p>
           </div>
         )}
@@ -1477,18 +2167,19 @@ function MusicPanel() {
 // ============================================================================
 
 function VideoPanel() {
-  const { video: wan, setVideo: setWan } = useAppStore();
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  // Selective store subscription to prevent re-renders from other panels
+  const wan = useAppStore(state => state.video);
+  const setWan = useAppStore(state => state.setVideo);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
 
-  const modelInfo = VIDEO_MODEL_INFO[wan.model];
+  // Memoize model info lookup
+  const modelInfo = useMemo(() => VIDEO_MODEL_INFO[wan.model], [wan.model]);
 
   // Analyze audio with SAM Audio, HPSS, chromagram
   const handleAnalyzeAudio = async () => {
     if (!wan.audioReactivity.audioBase64) return;
-    setIsAnalyzing(true);
+    setWan({ isAnalyzing: true });
 
     try {
       const response = await invoke<{
@@ -1502,10 +2193,10 @@ function VideoPanel() {
         band_energy?: Record<string, number[]>;
         error?: string;
       }>("analyze_audio_advanced", {
-        audio_base64: wan.audioReactivity.audioBase64,
-        use_sam_audio: true,
-        use_hpss: true,
-        use_chromagram: true,
+        audioBase64: wan.audioReactivity.audioBase64,
+        useSamAudio: true,
+        useHpss: true,
+        useChromagram: true,
       });
 
       if (response.success) {
@@ -1532,20 +2223,19 @@ function VideoPanel() {
               harmonic: { url: null, amplitude: response.harmonic_amplitude || [] },
               percussive: { url: null, amplitude: response.percussive_amplitude || [] },
             },
-            bandEnergy: response.band_energy as any || {
+            bandEnergy: (response.band_energy as AudioAnalysis["bandEnergy"]) || {
               subBass: [], bass: [], lowMid: [], mid: [], highMid: [], presence: [], brilliance: [],
             },
             onsets: [],
             rmsEnvelope: [],
           },
+          isAnalyzing: false,
         });
       } else {
-        setWan({ error: response.error || "Audio analysis failed" });
+        setWan({ error: response.error || "Audio analysis failed", isAnalyzing: false });
       }
     } catch (err) {
-      setWan({ error: err instanceof Error ? err.message : "Audio analysis error" });
-    } finally {
-      setIsAnalyzing(false);
+      setWan({ error: err instanceof Error ? err.message : "Audio analysis error", isAnalyzing: false });
     }
   };
 
@@ -1573,8 +2263,7 @@ function VideoPanel() {
   };
 
   const handleGenerate = async () => {
-    setIsGenerating(true);
-    setWan({ error: null, videoUrl: null, videoBase64: null, processingStep: "generating" });
+    setWan({ isGenerating: true, error: null, videoUrl: null, videoBase64: null, processingStep: "generating" });
 
     try {
       const response = await invoke<{ success: boolean; video_url?: string; video_base64?: string; error?: string }>(
@@ -1582,14 +2271,14 @@ function VideoPanel() {
         {
           model: wan.model,
           prompt: wan.prompt,
-          negative_prompt: wan.negativePrompt || null,
-          image_path: wan.imageUrl || null,
-          control_image_path: wan.controlImageUrl || null,
-          control_type: wan.controlType || null,
+          negativePrompt: wan.negativePrompt || null,
+          imagePath: wan.imageUrl || null,
+          controlImagePath: wan.controlImageUrl || null,
+          controlType: wan.controlType || null,
           resolution: wan.resolution,
-          frame_count: wan.frameCount,
+          frameCount: wan.frameCount,
           steps: wan.samplingSteps,
-          guidance_scale: wan.guidanceScale,
+          guidanceScale: wan.guidanceScale,
           seed: wan.seed,
         }
       );
@@ -1599,14 +2288,13 @@ function VideoPanel() {
           videoUrl: response.video_url || null,
           videoBase64: response.video_base64 || null,
           processingStep: "idle",
+          isGenerating: false,
         });
       } else {
-        setWan({ error: response.error || "Generation failed", processingStep: "idle" });
+        setWan({ error: response.error || "Generation failed", processingStep: "idle", isGenerating: false });
       }
     } catch (err) {
-      setWan({ error: err instanceof Error ? err.message : "An error occurred", processingStep: "idle" });
-    } finally {
-      setIsGenerating(false);
+      setWan({ error: getErrorMessage(err), processingStep: "idle", isGenerating: false });
     }
   };
 
@@ -1731,7 +2419,7 @@ function VideoPanel() {
             <FieldLabel>Resolution</FieldLabel>
             <select
               value={wan.resolution}
-              onChange={(e) => setWan({ resolution: e.target.value as any })}
+              onChange={(e) => setWan({ resolution: e.target.value as WanResolution })}
               className="w-full bg-[#0c0c0e] border border-[#18171a] px-3 py-2 text-[11px] text-[#b0a890]"
             >
               <option value="480p">480p</option>
@@ -1748,7 +2436,7 @@ function VideoPanel() {
             <FieldLabel>Frames</FieldLabel>
             <select
               value={wan.frameCount}
-              onChange={(e) => setWan({ frameCount: Number(e.target.value) as any })}
+              onChange={(e) => setWan({ frameCount: Number(e.target.value) as WanFrameCount })}
               className="w-full bg-[#0c0c0e] border border-[#18171a] px-3 py-2 text-[11px] text-[#b0a890]"
             >
               <option value={17}>17 (~1s)</option>
@@ -1855,10 +2543,10 @@ function VideoPanel() {
                   {/* Analyze Button */}
                   <button
                     onClick={handleAnalyzeAudio}
-                    disabled={isAnalyzing}
+                    disabled={wan.isAnalyzing}
                     className="w-full py-2 border border-purple-500/30 text-[10px] tracking-[0.2em] uppercase text-purple-400 hover:bg-purple-500/10 disabled:opacity-50"
                   >
-                    {isAnalyzing ? "Analyzing (SAM Audio + HPSS + Chromagram)..." : "Analyze Audio"}
+                    {wan.isAnalyzing ? "Analyzing (SAM Audio + HPSS + Chromagram)..." : "Analyze Audio"}
                   </button>
 
                   {/* Analysis Results */}
@@ -1921,7 +2609,7 @@ function VideoPanel() {
                       <div key={index} className="flex gap-2 mb-2 items-center">
                         <select
                           value={mapping.source}
-                          onChange={(e) => updateMapping(index, { source: e.target.value as any })}
+                          onChange={(e) => updateMapping(index, { source: e.target.value as AudioReactiveMapping["source"] })}
                           className="flex-1 bg-[#08080a] border border-[#18171a] px-2 py-1 text-[9px] text-[#b0a890]"
                         >
                           <option value="amplitude">Amplitude</option>
@@ -1970,7 +2658,7 @@ function VideoPanel() {
           )}
         </div>
 
-        <ActionButton onClick={handleGenerate} disabled={!wan.prompt.trim()} loading={isGenerating}>
+        <ActionButton onClick={handleGenerate} disabled={!wan.prompt.trim()} loading={wan.isGenerating}>
           Generate Video
         </ActionButton>
 
@@ -2061,11 +2749,35 @@ function VideoPanel() {
 // This is the key view for audio-reactive content creation
 // ============================================================================
 
+// Spectrogram color schemes - defined outside component to prevent recreation
+const SPECTROGRAM_COLOR_SCHEMES: Record<string, (value: number) => string> = {
+  viridis: (v) => {
+    const r = Math.floor(68 + v * 187);
+    const g = Math.floor(1 + v * 180);
+    const b = Math.floor(84 + v * (-84 + 150 * (1 - v)));
+    return `rgb(${r},${g},${b})`;
+  },
+  magma: (v) => {
+    const r = Math.floor(v * 255);
+    const g = Math.floor(v * v * 150);
+    const b = Math.floor(100 + v * 155);
+    return `rgb(${r},${g},${b})`;
+  },
+  plasma: (v) => {
+    const r = Math.floor(13 + v * 230);
+    const g = Math.floor(8 + v * 92);
+    const b = Math.floor(135 + v * (-35));
+    return `rgb(${r},${g},${b})`;
+  },
+};
+
 function DynamicsPanel() {
-  const { dynamics: envelope, setDynamics: setEnvelope, spectrum: spectrogram, setSpectrum: setSpectrogram } = useAppStore();
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [isSeparating, setIsSeparating] = useState(false);
-  const [isAnalyzingDynamics, setIsAnalyzingDynamics] = useState(false);
+  // Selective store subscriptions to prevent re-renders from other panels
+  const envelope = useAppStore(state => state.dynamics);
+  const setEnvelope = useAppStore(state => state.setDynamics);
+  const spectrogram = useAppStore(state => state.spectrum);
+  const setSpectrogram = useAppStore(state => state.setSpectrum);
+  
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const samCanvasRef = useRef<HTMLCanvasElement>(null);
   const spectrogramCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -2077,27 +2789,11 @@ function DynamicsPanel() {
   const analyserRef = useRef<AnalyserNode | null>(null);
   const animationRef = useRef<number | null>(null);
 
-  // Spectrogram color schemes
-  const colorSchemes: Record<string, (value: number) => string> = {
-    viridis: (v) => {
-      const r = Math.floor(68 + v * 187);
-      const g = Math.floor(1 + v * 180);
-      const b = Math.floor(84 + v * (-84 + 150 * (1 - v)));
-      return `rgb(${r},${g},${b})`;
-    },
-    magma: (v) => {
-      const r = Math.floor(v * 255);
-      const g = Math.floor(v * v * 150);
-      const b = Math.floor(100 + v * 155);
-      return `rgb(${r},${g},${b})`;
-    },
-    plasma: (v) => {
-      const r = Math.floor(13 + v * 230);
-      const g = Math.floor(8 + v * 92);
-      const b = Math.floor(135 + v * (-35));
-      return `rgb(${r},${g},${b})`;
-    },
-  };
+  // Memoize playhead percentage calculation
+  const playheadPercent = useMemo(
+    () => envelope.duration ? (envelope.currentTime / envelope.duration) * 100 : 0,
+    [envelope.duration, envelope.currentTime]
+  );
 
   // Initialize Web Audio for spectrogram
   const initAudio = async () => {
@@ -2137,7 +2833,7 @@ function DynamicsPanel() {
     ctx.putImageData(imageData, 0, 0);
 
     // Draw new column
-    const getColor = colorSchemes[spectrogram.colorScheme] || colorSchemes.viridis;
+    const getColor = SPECTROGRAM_COLOR_SCHEMES[spectrogram.colorScheme] || SPECTROGRAM_COLOR_SCHEMES.viridis;
     const barHeight = height / bufferLength;
 
     for (let i = 0; i < bufferLength; i++) {
@@ -2179,7 +2875,7 @@ function DynamicsPanel() {
   // Analyze audio to extract envelope data
   const handleAnalyze = async () => {
     if (!envelope.audioBase64) return;
-    setIsAnalyzing(true);
+    setEnvelope({ isAnalyzing: true });
 
     try {
       const response = await invoke<{
@@ -2196,8 +2892,8 @@ function DynamicsPanel() {
         sample_rate?: number;
         error?: string;
       }>("analyze_envelope", {
-        audio_base64: envelope.audioBase64,
-        target_fps: envelope.targetFps,
+        audioBase64: envelope.audioBase64,
+        targetFps: envelope.targetFps,
       });
 
       if (response.success) {
@@ -2213,28 +2909,23 @@ function DynamicsPanel() {
           duration: response.duration || null,
           sampleRate: response.sample_rate || null,
           frameEnergies: response.rms_envelope || [],
+          isAnalyzing: false,
         });
       } else {
-        setEnvelope({ error: response.error || "Analysis failed" });
+        setEnvelope({ error: response.error || "Analysis failed", isAnalyzing: false });
       }
     } catch (err) {
-      setEnvelope({ error: err instanceof Error ? err.message : "Analysis error" });
-    } finally {
-      setIsAnalyzing(false);
+      setEnvelope({ error: err instanceof Error ? err.message : "Analysis error", isAnalyzing: false });
     }
   };
 
   // Draw envelope visualization
   const drawEnvelope = () => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const ctx = clearCanvas(canvas);
+    if (!ctx || !canvas) return;
 
     const { width, height } = canvas;
-    ctx.fillStyle = "#08080a";
-    ctx.fillRect(0, 0, width, height);
 
     const { energyCurve, peakCurve, harmonicCurve, percussiveCurve, beats, duration, currentTime } = envelope;
 
@@ -2428,7 +3119,7 @@ function DynamicsPanel() {
   // SAM Audio source separation (Demucs with HPSS fallback)
   const handleSeparate = async () => {
     if (!envelope.audioBase64) return;
-    setIsSeparating(true);
+    setEnvelope({ isSeparating: true });
 
     try {
       const response = await invoke<{
@@ -2438,8 +3129,8 @@ function DynamicsPanel() {
         tracks?: Array<{ label: string; envelope: number[]; color: string; audio_base64?: string }>;
         error?: string;
       }>("separate_audio_sources", {
-        audio_base64: envelope.audioBase64,
-        target_fps: envelope.targetFps,
+        audioBase64: envelope.audioBase64,
+        targetFps: envelope.targetFps,
       });
 
       if (response.success) {
@@ -2454,22 +3145,20 @@ function DynamicsPanel() {
           })) || [],
           selectedTrackIndex: null,
           playingIsolated: false,
+          isSeparating: false,
         });
       } else {
-        setEnvelope({ error: response.error || "Source separation failed" });
+        setEnvelope({ error: response.error || "Source separation failed", isSeparating: false });
       }
     } catch (err) {
-      setEnvelope({ error: err instanceof Error ? err.message : "Separation error" });
-    } finally {
-      setIsSeparating(false);
+      setEnvelope({ error: err instanceof Error ? err.message : "Separation error", isSeparating: false });
     }
   };
 
   // Full audio dynamics analysis for Wan audio-reactive (includes source separation)
   const handleFullDynamics = async () => {
     if (!envelope.audioBase64) return;
-    setIsAnalyzingDynamics(true);
-    setIsSeparating(true);
+    setEnvelope({ isAnalyzingDynamics: true, isSeparating: true });
 
     try {
       // Run dynamics analysis and source separation in parallel
@@ -2503,8 +3192,8 @@ function DynamicsPanel() {
           num_frames?: number;
           error?: string;
         }>("analyze_audio_dynamics", {
-          audio_base64: envelope.audioBase64,
-          target_fps: envelope.targetFps,
+          audioBase64: envelope.audioBase64,
+          targetFps: envelope.targetFps,
         }),
         invoke<{
           success: boolean;
@@ -2513,8 +3202,8 @@ function DynamicsPanel() {
           tracks?: Array<{ label: string; envelope: number[]; color: string; audio_base64?: string }>;
           error?: string;
         }>("separate_audio_sources", {
-          audio_base64: envelope.audioBase64,
-          target_fps: envelope.targetFps,
+          audioBase64: envelope.audioBase64,
+          targetFps: envelope.targetFps,
         }),
       ]);
 
@@ -2567,9 +3256,11 @@ function DynamicsPanel() {
         });
       }
 
-      // Apply all updates
+      // Apply all updates and reset loading states
       if (dynamicsResponse.success || separationResponse.success) {
-        setEnvelope(updates);
+        setEnvelope({ ...updates, isAnalyzingDynamics: false, isSeparating: false });
+      } else {
+        setEnvelope({ isAnalyzingDynamics: false, isSeparating: false });
       }
 
       // Report any errors
@@ -2581,10 +3272,9 @@ function DynamicsPanel() {
         console.warn("Source separation failed:", separationResponse.error);
       }
     } catch (err) {
-      setEnvelope({ error: err instanceof Error ? err.message : "Full dynamics analysis error" });
-    } finally {
-      setIsAnalyzingDynamics(false);
-      setIsSeparating(false);
+      const errorMsg = getErrorMessage(err);
+      console.error("Full dynamics analysis error:", err);
+      setEnvelope({ error: `Analysis failed: ${errorMsg}`, isAnalyzingDynamics: false, isSeparating: false });
     }
   };
 
@@ -2665,14 +3355,10 @@ function DynamicsPanel() {
   // Draw frequency bands visualization
   const drawFrequencyBands = () => {
     const canvas = bandsCanvasRef.current;
-    if (!canvas) return;
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const ctx = clearCanvas(canvas);
+    if (!ctx || !canvas) return;
 
     const { width, height } = canvas;
-    ctx.fillStyle = "#08080a";
-    ctx.fillRect(0, 0, width, height);
 
     const bands = envelope.frequencyBands;
     const bandNames = ["subBass", "bass", "lowMid", "mid", "highMid", "presence", "brilliance"] as const;
@@ -2736,14 +3422,10 @@ function DynamicsPanel() {
   // Draw spectral features (centroid, flux, onset strength)
   const drawSpectralFeatures = () => {
     const canvas = spectralCanvasRef.current;
-    if (!canvas) return;
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const ctx = clearCanvas(canvas);
+    if (!ctx || !canvas) return;
 
     const { width, height } = canvas;
-    ctx.fillStyle = "#08080a";
-    ctx.fillRect(0, 0, width, height);
 
     if (!envelope.spectralCentroid.length) {
       ctx.fillStyle = "#1a1918";
@@ -2826,14 +3508,10 @@ function DynamicsPanel() {
   // Draw SAM Audio separation visualization
   const drawSamAudio = () => {
     const canvas = samCanvasRef.current;
-    if (!canvas) return;
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const ctx = clearCanvas(canvas);
+    if (!ctx || !canvas) return;
 
     const { width, height } = canvas;
-    ctx.fillStyle = "#08080a";
-    ctx.fillRect(0, 0, width, height);
 
     const tracks = envelope.separatedTracks;
     if (tracks.length === 0) {
@@ -2951,9 +3629,6 @@ function DynamicsPanel() {
     if (animationRef.current) cancelAnimationFrame(animationRef.current);
   };
 
-  // Calculate playhead position as percentage
-  const playheadPercent = envelope.duration ? (envelope.currentTime / envelope.duration) * 100 : 0;
-
   // Seek to position when clicking on timeline (works with canvas or div)
   const handleTimelineClick = (e: React.MouseEvent<HTMLElement>) => {
     if (!envelope.duration) return;
@@ -3039,22 +3714,22 @@ function DynamicsPanel() {
 
               {/* Analysis Buttons */}
               <div className="space-y-2">
-                <ActionButton onClick={handleAnalyze} loading={isAnalyzing}>
+                <ActionButton onClick={handleAnalyze} loading={envelope.isAnalyzing}>
                   Analyze Envelope
                 </ActionButton>
-                <ActionButton onClick={handleSeparate} loading={isSeparating}>
+                <ActionButton onClick={handleSeparate} loading={envelope.isSeparating}>
                   Separate Sources
                 </ActionButton>
                 <button
                   onClick={handleFullDynamics}
-                  disabled={isAnalyzingDynamics || isSeparating}
+                  disabled={envelope.isAnalyzingDynamics || envelope.isSeparating}
                   className={`w-full py-3 text-[11px] tracking-[0.3em] uppercase transition-all duration-300 ${
-                    isAnalyzingDynamics || isSeparating
+                    envelope.isAnalyzingDynamics || envelope.isSeparating
                       ? "border border-[#18171a] text-[#3d3a38] cursor-not-allowed"
                       : "border border-purple-500/50 text-purple-400 hover:border-purple-500 hover:bg-purple-500/10"
                   }`}
                 >
-                  {isAnalyzingDynamics || isSeparating ? "Full Analysis..." : "Full Analysis + Separation"}
+                  {envelope.isAnalyzingDynamics || envelope.isSeparating ? "Full Analysis..." : "Full Analysis + Separation"}
                 </button>
               </div>
 
@@ -3440,4 +4115,3 @@ function DynamicsPanel() {
     </div>
   );
 }
-

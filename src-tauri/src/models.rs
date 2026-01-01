@@ -212,3 +212,14 @@ pub struct ModelInfo {
     pub path: String,
     pub model_type: String,
 }
+
+// ============================================================================
+// Maintenance Models
+// ============================================================================
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CleanupResult {
+    pub deleted_count: usize,
+    pub freed_bytes: u64,
+    pub errors: Option<Vec<String>>,
+}

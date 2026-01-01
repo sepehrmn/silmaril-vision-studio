@@ -11,14 +11,11 @@ export type TabType =
   | "depth"
   | "splat"
   | "music"
-  | "lyrics"
-  | "volumetric"
   | "video"
-  | "dynamics"
-  | "kandinsky";
+  | "dynamics";
 
 // Panel States
-interface GeneratePanelState {
+export interface GeneratePanelState {
   prompt: string;
   imageSize: string;
   quality: string;
@@ -27,7 +24,7 @@ interface GeneratePanelState {
   isLoading: boolean;
 }
 
-interface EditPanelState {
+export interface EditPanelState {
   prompt: string;
   imageUrl: string;
   previewUrl: string | null;
@@ -37,7 +34,7 @@ interface EditPanelState {
   isLoading: boolean;
 }
 
-interface LayersPanelState {
+export interface LayersPanelState {
   imageUrl: string;
   previewUrl: string | null;
   numLayers: number;
@@ -46,7 +43,7 @@ interface LayersPanelState {
   isLoading: boolean;
 }
 
-interface DepthPanelState {
+export interface DepthPanelState {
   imageUrl: string;
   previewUrl: string | null;
   result: string | null;
@@ -62,12 +59,21 @@ export interface TextPlacement {
     fontSize: number;
     color: string;
     fontWeight: number;
+    opacity: number;
   };
+  billboard: boolean;
+  alwaysOnTop: boolean;
+  visible: boolean;
   startTime: number;
   endTime: number;
 }
 
-interface SplatPanelState {
+export type TextPlacementPatch = Partial<Omit<TextPlacement, "position" | "style">> & {
+  position?: Partial<TextPlacement["position"]>;
+  style?: Partial<TextPlacement["style"]>;
+};
+
+export interface SplatPanelState {
   imageUrl: string;
   previewUrl: string | null;
   plyBase64: string | null;
@@ -75,10 +81,11 @@ interface SplatPanelState {
   fileSizeMB: number | null;
   textPlacements: TextPlacement[];
   error: string | null;
+  successMessage: string | null;
   isLoading: boolean;
 }
 
-interface MusicPanelState {
+export interface MusicPanelState {
   prompt: string;
   lyrics: string;
   duration: number;
@@ -88,24 +95,14 @@ interface MusicPanelState {
   isLoading: boolean;
 }
 
-interface LyricVideoPanelState {
-  audioUrl: string | null;
-  audioBase64: string | null;
-  audioFilename: string;
-  backgroundUrl: string | null;
-  transcription: { text: string; words: Array<{ word: string; start: number; end: number }> } | null;
-  error: string | null;
-}
-
-// Video Models - includes Wan, LTX-2, Kandinsky-5
+// Video Models - includes Wan, LTX-2
 export type VideoModel =
   | "wan21-t2v"
   | "wan21-vace"
   | "wan21-control"
   | "wan22-ti2v"
   | "ltx-2"
-  | "ltx-13b"
-  | "kandinsky-5-video";
+  | "ltx-13b";
 
 export type WanControlType = "depth" | "canny" | "pose" | "mlsd";
 export type WanResolution = "480p" | "720p" | "1080p" | "4k";
@@ -246,18 +243,9 @@ export const VIDEO_MODEL_INFO: Record<VideoModel, {
     maxResolution: "1080p",
     provider: "local",
   },
-  "kandinsky-5-video": {
-    name: "Kandinsky 5 Video",
-    description: "Video generation with MPS",
-    supportsImage: true,
-    supportsControl: false,
-    supportsAudio: false,
-    maxResolution: "720p",
-    provider: "local",
-  },
 };
 
-interface WanPanelState {
+export interface WanPanelState {
   model: VideoModel;
   prompt: string;
   negativePrompt: string;
@@ -283,6 +271,9 @@ interface WanPanelState {
   videoUrl: string | null;
   videoBase64: string | null;
   error: string | null;
+  // Loading states (persisted across tab switches)
+  isGenerating: boolean;
+  isAnalyzing: boolean;
 }
 
 export type SpectrogramColorScheme = "viridis" | "magma" | "inferno" | "plasma" | "cool" | "warm";
@@ -296,7 +287,7 @@ export interface FrequencyBand {
   amplitude: number;
 }
 
-interface SpectrogramPanelState {
+export interface SpectrogramPanelState {
   audioUrl: string | null;
   audioBase64: string | null;
   audioFilename: string;
@@ -334,7 +325,7 @@ export interface DynamicsRegion {
   type: "intro" | "verse" | "chorus" | "bridge" | "drop" | "outro" | "ambient";
 }
 
-interface DynamicsPanelState {
+export interface DynamicsPanelState {
   audioUrl: string | null;
   audioBase64: string | null;
   audioFilename: string;
@@ -416,17 +407,10 @@ interface DynamicsPanelState {
   // Audio-reactive export
   reactiveExportReady: boolean;
 
-  error: string | null;
-}
+  // Loading states (persisted across tab switches)
+  isAnalyzing: boolean;
+  isAnalyzingDynamics: boolean;
 
-interface KandinskyPanelState {
-  prompt: string;
-  negativePrompt: string;
-  width: number;
-  height: number;
-  steps: number;
-  mode: "image" | "video";
-  result: string | null;
   error: string | null;
 }
 
@@ -448,12 +432,13 @@ interface AppState {
 
   splat: SplatPanelState;
   setSplat: (state: Partial<SplatPanelState>) => void;
+  addSplatText: (placement: TextPlacement) => void;
+  updateSplatText: (id: string, patch: TextPlacementPatch) => void;
+  removeSplatText: (id: string) => void;
+  clearSplatText: () => void;
 
   music: MusicPanelState;
   setMusic: (state: Partial<MusicPanelState>) => void;
-
-  lyricVideo: LyricVideoPanelState;
-  setLyricVideo: (state: Partial<LyricVideoPanelState>) => void;
 
   video: WanPanelState;
   setVideo: (state: Partial<WanPanelState>) => void;
@@ -463,9 +448,6 @@ interface AppState {
 
   dynamics: DynamicsPanelState;
   setDynamics: (state: Partial<DynamicsPanelState>) => void;
-
-  kandinsky: KandinskyPanelState;
-  setKandinsky: (state: Partial<KandinskyPanelState>) => void;
 }
 
 // ============================================================================
@@ -538,9 +520,32 @@ export const useAppStore = create<AppState>((set) => ({
     fileSizeMB: null,
     textPlacements: [],
     error: null,
+    successMessage: null,
     isLoading: false,
   },
   setSplat: (state) => set((prev) => ({ splat: { ...prev.splat, ...state } })),
+  addSplatText: (placement) =>
+    set((prev) => ({ splat: { ...prev.splat, textPlacements: [placement, ...prev.splat.textPlacements] } })),
+  updateSplatText: (id, patch) =>
+    set((prev) => ({
+      splat: {
+        ...prev.splat,
+        textPlacements: prev.splat.textPlacements.map((t) => {
+          if (t.id !== id) return t;
+          return {
+            ...t,
+            ...patch,
+            position: { ...t.position, ...(patch.position ?? {}) },
+            style: { ...t.style, ...(patch.style ?? {}) },
+          };
+        }),
+      },
+    })),
+  removeSplatText: (id) =>
+    set((prev) => ({
+      splat: { ...prev.splat, textPlacements: prev.splat.textPlacements.filter((t) => t.id !== id) },
+    })),
+  clearSplatText: () => set((prev) => ({ splat: { ...prev.splat, textPlacements: [] } })),
 
   music: {
     prompt: "",
@@ -552,16 +557,6 @@ export const useAppStore = create<AppState>((set) => ({
     isLoading: false,
   },
   setMusic: (state) => set((prev) => ({ music: { ...prev.music, ...state } })),
-
-  lyricVideo: {
-    audioUrl: null,
-    audioBase64: null,
-    audioFilename: "",
-    backgroundUrl: null,
-    transcription: null,
-    error: null,
-  },
-  setLyricVideo: (state) => set((prev) => ({ lyricVideo: { ...prev.lyricVideo, ...state } })),
 
   video: {
     model: "wan21-t2v",
@@ -598,6 +593,8 @@ export const useAppStore = create<AppState>((set) => ({
     videoUrl: null,
     videoBase64: null,
     error: null,
+    isGenerating: false,
+    isAnalyzing: false,
   },
   setVideo: (state) => set((prev) => ({ video: { ...prev.video, ...state } })),
 
@@ -673,19 +670,9 @@ export const useAppStore = create<AppState>((set) => ({
       brilliance: [],
     },
     reactiveExportReady: false,
+    isAnalyzing: false,
+    isAnalyzingDynamics: false,
     error: null,
   },
   setDynamics: (state) => set((prev) => ({ dynamics: { ...prev.dynamics, ...state } })),
-
-  kandinsky: {
-    prompt: "",
-    negativePrompt: "",
-    width: 1024,
-    height: 1024,
-    steps: 30,
-    mode: "image",
-    result: null,
-    error: null,
-  },
-  setKandinsky: (state) => set((prev) => ({ kandinsky: { ...prev.kandinsky, ...state } })),
 }));
