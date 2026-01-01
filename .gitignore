@@ -14,6 +14,7 @@ src-tauri/target/
 # IDE
 .idea/
 .vscode/
+.claude/
 *.swp
 *.swo
 *~
@@ -23,6 +24,10 @@ src-tauri/target/
 Thumbs.db
 .AppleDouble
 .LSOverride
+
+# Project Test/Temp
+codex_dmg_test_dir/
+temp/
 
 # Env
 .env
@@ -62,6 +67,7 @@ secrets.json
 *.tar.gz
 
 # Lock files (optional - keep if you want reproducible builds)
+# bun.lock
 # bun.lockb
 # package-lock.json
 # yarn.lock
@@ -87,9 +93,22 @@ huggingface/
 gaussians/
 splats/
 output/
+splat_in_*/
+splat_out_*/
 
-# Depth outputs
+# Local Generation Outputs (Wand, Kandinsky, Music)
+video_*.mp4
+kandinsky_*.png
+control_*.png
 depth_*/
+local_music_*.wav
+telemetry_*.json
+audio_*.mp3
+audio_*.wav
+envelope_*.mp3
+dynamics_*.mp3
+sep_*.wav
+sep_*_out/
 
 # Audio temp files
 *.wav.tmp

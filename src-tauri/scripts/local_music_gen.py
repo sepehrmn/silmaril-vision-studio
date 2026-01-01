@@ -260,35 +260,63 @@ def main():
     telemetry_path = params.get('telemetry_path')
     output_path = params.get('output_path', args.output)
     
-    # Load Telemetry
+    # 1. Load Telemetry
     telemetry = None
     if telemetry_path and os.path.exists(telemetry_path):
         try:
             with open(telemetry_path, 'r') as f:
                 telemetry = json.load(f)
+            logger.info(f"Loaded {len(telemetry)} raw telemetry points.")
         except Exception as e:
             logger.error(f"Telemetry load error: {e}")
 
+    # 2. Resample Telemetry (Fix: Non-uniform time distribution)
+    # We convert jittery mouse events into a uniform high-res control grid (e.g. 100Hz)
+    # This prevents timing distortion on the GPU.
+    resampled_telemetry = None
+    if telemetry and len(telemetry) >= 2 and HAS_NUMPY:
+        logger.info("Resampling telemetry to uniform 100Hz grid...")
+        raw_t = np.array([p['t'] for p in telemetry])
+        raw_x = np.array([p['x'] for p in telemetry])
+        raw_y = np.array([p['y'] for p in telemetry])
+        
+        # Normalize time to [0, duration]
+        raw_t = raw_t - raw_t[0]
+        if raw_t[-1] > 0:
+            raw_t = raw_t * (duration / (raw_t[-1] / 1000.0)) # ms to sec mapping
+            
+        # Create uniform grid (100 samples per second of audio)
+        grid_size = int(duration * 100)
+        uniform_t = np.linspace(0, duration, grid_size)
+        
+        resampled_x = np.interp(uniform_t, raw_t / 1000.0, raw_x)
+        resampled_y = np.interp(uniform_t, raw_t / 1000.0, raw_y)
+        
+        # Package for engines
+        resampled_telemetry = []
+        for i in range(grid_size):
+            resampled_telemetry.append({
+                'x': float(resampled_x[i]),
+                'y': float(resampled_y[i]),
+                't': float(uniform_t[i])
+            })
+
     try:
-        # Engine Selection
-        # If we have MLX, we use it (Metal). 
-        # If not, we fall back to NumPy (CPU).
+        # 3. Engine Selection
+        # Use resampled telemetry if available, else raw
+        target_telemetry = resampled_telemetry if resampled_telemetry else telemetry
+        
         if HAS_MLX:
-            audio_data = MLXEngine.generate(duration, telemetry)
+            audio_data = MLXEngine.generate(duration, target_telemetry)
         elif HAS_NUMPY:
-            audio_data = NumpyEngine.generate(duration, telemetry)
+            audio_data = NumpyEngine.generate(duration, target_telemetry)
         else:
-            # Absolute fallback (no deps)
-            logger.error("No audio engines available (install numpy or mlx)")
+            logger.error("No audio engines available")
             sys.exit(1)
             
         # Write Output
         wavfile.write(output_path, 44100, audio_data)
         logger.info(f"Success. File: {output_path}")
-        
-    except Exception as e:
-        logger.critical(f"Fatal Generation Error: {e}", exc_info=True)
-        sys.exit(1)
 
 if __name__ == "__main__":
     main()
