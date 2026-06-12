@@ -27,9 +27,11 @@ export async function handleFileUpload(
   }
 
   try {
+    // Use home directory as default to speed up dialog (prevents scanning all volumes)
     const selected = await open({
       multiple: false,
       filters,
+      defaultPath: "~",
     });
 
     if (!selected) return;
@@ -38,13 +40,15 @@ export async function handleFileUpload(
 
     const fileData = await readFile(filePath);
 
-    // Convert to base64
+    // Convert to base64 using chunked approach (avoids call stack issues and O(n²) concatenation)
     const bytes = new Uint8Array(fileData);
-    let binary = "";
-    for (let i = 0; i < bytes.byteLength; i++) {
-      binary += String.fromCharCode(bytes[i]);
+    const chunkSize = 0x8000; // 32KB chunks
+    const chunks: string[] = [];
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+      chunks.push(String.fromCharCode(...chunk));
     }
-    const base64 = btoa(binary);
+    const base64 = btoa(chunks.join(""));
 
     // Determine MIME type
     const ext = filePath.split(".").pop()?.toLowerCase() || "";

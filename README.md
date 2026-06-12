@@ -1,6 +1,14 @@
 # Silmaril Vision Studio
 
-A Tauri desktop application for AI-powered creative media generation. Built with React/TypeScript frontend and Rust backend.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+[![Rust](https://img.shields.io/badge/Rust-1.75+-orange.svg)](https://www.rust-lang.org)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)](https://www.typescriptlang.org)
+[![Tauri](https://img.shields.io/badge/Tauri-2.0-green.svg)](https://tauri.app)
+[![React](https://img.shields.io/badge/React-19-61dafb.svg)](https://react.dev)
+
+A Tauri 2.0 desktop application for AI-powered creative media generation and manipulation on macOS (Apple Silicon). Combines cloud AI APIs (FAL.ai, ElevenLabs) with local ML models (Depth Anything 3, ML-SHARP, Wan 2.2) for image generation, 3D Gaussian splatting, video generation, music synthesis, and audio-reactive video.
+
+> **Note:** This project is designed for and tested on macOS with Apple Silicon (M-series). Local ML inference requires Metal Performance Shaders (MPS).
 
 ## Prerequisites
 
@@ -66,109 +74,76 @@ pip install -e .
 sharp --help
 ```
 
-## Architecture Overview
+## Project Structure
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                         FRONTEND (TypeScript/React)                  │
-│  src/App.tsx - All UI panels and components                         │
-│  src/store.ts - Zustand state management                            │
-│  src/components/common.tsx - Reusable UI components                 │
-└─────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    │ invoke()
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                          BACKEND (Rust/Tauri)                        │
-│  src-tauri/src/lib.rs - App setup, command registration             │
-│  src-tauri/src/commands.rs - All backend commands                   │
-│  src-tauri/src/models.rs - Data structures                          │
-└─────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    │ subprocess
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                       ML MODELS (Python/Swift)                       │
-│  FAL.ai API (cloud) - Image generation/editing                      │
-│  Depth Anything 3 CoreML (local Swift binary)                       │
-│  ML-SHARP (local Python, conda "sharp")                             │
-│  Wan 2.1/2.2 (local Python, conda "wan")                            │
-│  Demucs (local Python) - Audio source separation                    │
-│  librosa (local Python) - Audio analysis                            │
-└─────────────────────────────────────────────────────────────────────┘
+silmaril-vision-studio/
+├── src/                          # Frontend (TypeScript/React)
+│   ├── App.tsx                   # Main app with all panel components
+│   ├── store.ts                  # Zustand state management
+│   ├── main.tsx                  # React entry point
+│   ├── styles.css                # Tailwind + custom styles
+│   └── components/
+│       ├── common.tsx            # Reusable UI components
+│       ├── panels/
+│       │   └── LocalMusicPanel.tsx
+│       └── splat/
+│           └── SplatViewport.tsx # 3D Gaussian splat viewer
+├── src-tauri/                    # Backend (Rust)
+│   ├── src/
+│   │   ├── main.rs               # Entry point
+│   │   ├── lib.rs                # App setup, command registration
+│   │   ├── commands.rs           # All backend commands (20+)
+│   │   ├── models.rs             # Data structures
+│   │   └── error.rs              # Error types
+│   ├── scripts/
+│   │   └── local_music_gen.py    # FM synthesis audio engine
+│   ├── icons/                    # App icons
+│   └── Cargo.toml               # Rust dependencies
+├── public/
+│   └── silmaril-icon.svg         # App icon source
+├── scripts/
+│   └── generate-icons.sh         # Icon generation script
+├── package.json                  # Node.js dependencies
+├── vite.config.ts                # Vite bundler config
+├── tsconfig.json                 # TypeScript config
+└── postcss.config.js             # PostCSS/Tailwind config
 ```
 
-## Implementation Details
+## Architecture
 
-### Frontend (TypeScript/React)
+```
+┌─────────────────────────┐    invoke()    ┌──────────────────────┐    subprocess    ┌─────────────────────┐
+│  React/TypeScript UI    │ ──────────────▶│  Rust/Tauri Backend │ ────────────────▶│  ML Models          │
+│  (src/)                 │                │  (src-tauri/src/)   │                   │  (Python/Swift)     │
+│  - Image/Video/Audio    │ ◀──────────────│  - 20+ commands     │ ◀────────────────│  - FAL.ai (cloud)   │
+│    generation panels    │    Result      │  - State management │     Output        │  - DA3CoreML (local)│
+│  - 3D splat viewport    │                │  - Error handling   │                   │  - ML-SHARP (local) │
+│  - Audio visualization  │                │  - File management  │                   │  - Wan 2.2 (local)  │
+└─────────────────────────┘                └──────────────────────┘                   │  - Demucs/librosa   │
+                                                                                      └─────────────────────┘
+```
 
-**Location**: `src/`
+## Features
 
-| File | Purpose |
-|------|---------|
-| `src/App.tsx` | Main application with all panel components |
-| `src/store.ts` | Zustand store with state for all panels |
-| `src/components/common.tsx` | Reusable UI components (NavTab, ActionButton, etc.) |
+| Feature | Panel | Backend | ML Backend |
+|---------|-------|---------|------------|
+| Image Generation | `GeneratePanel` | `generate_image` | FAL.ai GPT Image 1.5 |
+| Image Editing | `EditPanel` | `edit_image` | FAL.ai GPT Image 1.5 Edit |
+| Image Stylization | `EditPanel` | `stylize_image` | FAL.ai Flux |
+| Layer Detection | `LayersPanel` | `detect_layers` | FAL.ai Qwen |
+| Depth Estimation | `DepthPanel` | `estimate_depth` | DA3CoreML (local) |
+| 3D Gaussian Splatting | `SplatPanel` | `generate_splat` | ML-SHARP (local) |
+| Video Generation | `VideoPanel` | `generate_video` | Wan 2.1/2.2 (local) |
+| Control Extraction | `VideoPanel` | `extract_control` | OpenCV/MediaPipe |
+| Music Generation | `MusicPanel` | `generate_music` | ElevenLabs API |
+| Local Music Synthesis | `LocalMusicPanel` | `generate_local_music` | FM Synthesis (MLX/NumPy) |
+| Audio Transcription | `MusicPanel` | `transcribe_audio` | ElevenLabs API |
+| Audio Analysis | `DynamicsPanel` | `analyze_audio*` | librosa |
+| Source Separation | `DynamicsPanel` | `separate_audio_sources` | Demucs / HPSS |
+| Audio-Reactive Video | `VideoPanel` | `analyze_audio_dynamics` | librosa |
 
-**Panel Components** (all in `src/App.tsx`):
-
-| Component | Lines | Description |
-|-----------|-------|-------------|
-| `GeneratePanel` | ~593-686 | Image generation UI |
-| `EditPanel` | ~692-816 | Image editing UI |
-| `LayersPanel` | ~822-954 | Layer detection UI |
-| `DepthPanel` | ~960-1083 | Depth estimation UI |
-| `SplatPanel` | ~1089-1261 | 3D Gaussian splatting UI |
-| `MusicPanel` | ~1267-1468 | Music generation UI |
-| `VideoPanel` | ~1474-1770 | Video generation UI |
-| `DynamicsPanel` | ~1776-3200 | Audio analysis UI |
-
-### Backend (Rust)
-
-**Location**: `src-tauri/src/`
-
-| File | Purpose |
-|------|---------|
-| `lib.rs` | Tauri app initialization, plugin registration, command handler setup |
-| `commands.rs` | All backend command implementations |
-| `models.rs` | Data structures (Result types, configs) |
-| `utils.rs` | Utility functions |
-
-**Commands** (all in `src-tauri/src/commands.rs`):
-
-| Command | Lines | Language | ML Backend |
-|---------|-------|----------|------------|
-| `generate_image` | 18-74 | Rust → Python | FAL.ai GPT Image 1.5 |
-| `edit_image` | 76-129 | Rust → Python | FAL.ai GPT Image 1.5 Edit |
-| `detect_layers` | 132-200 | Rust → Python | FAL.ai Qwen Image Layered |
-| `estimate_depth` | 207-269 | Rust → Swift | Depth Anything 3 CoreML (local) |
-| `generate_splat` | 271-349 | Rust → Python | ML-SHARP (local, MPS) |
-| `generate_video` | 304-392 | Rust → Python | Wan 2.1/2.2 (conda "wan") |
-| `extract_control` | 396-450 | Rust → Python | OpenCV/MediaPipe |
-| `generate_music` | 452-512 | Rust → Python | ElevenLabs API |
-| `transcribe_audio` | 516-590 | Rust → Python | ElevenLabs API |
-| `analyze_audio` | 594-640 | Rust → Python | librosa |
-| `analyze_audio_advanced` | 645-787 | Rust → Python | librosa, SAM Audio |
-| `analyze_envelope` | 793-965 | Rust → Python | librosa |
-| `separate_audio_sources` | 971-1444 | Rust → Python | Demucs (with HPSS fallback) |
-| `analyze_audio_dynamics` | 1454-1650 | Rust → Python | librosa (full spectral) |
-
-### ML Models & External Dependencies
-
-| Model/API | Language | Location | Used By |
-|-----------|----------|----------|---------|
-| FAL.ai GPT Image 1.5 | Python (API) | Cloud | `generate_image`, `edit_image` |
-| FAL.ai Qwen Image Layered | Python (API) | Cloud | `detect_layers` |
-| Depth Anything 3 CoreML | Swift | Local binary | `estimate_depth` |
-| ML-SHARP | Python | Local (conda "sharp") | `generate_splat` |
-| Wan 2.1/2.2 | Python | Local (conda "wan") | `generate_video` |
-| OpenCV | Python | Local | `extract_control` (canny) |
-| MediaPipe | Python | Local | `extract_control` (pose) |
-| ElevenLabs API | Python (API) | Cloud | `generate_music`, `transcribe_audio` |
-| librosa | Python | Local | All audio analysis commands |
-| Demucs | Python | Local | `separate_audio_sources` |
-
-### Data Models (Rust)
+## Data Models (Rust)
 
 **Location**: `src-tauri/src/models.rs`
 
@@ -182,6 +157,7 @@ sharp --help
 | `VideoGenerationResult` | Response for video generation |
 | `ControlExtractionResult` | Response for control extraction |
 | `MusicGenerationResult` | Response for music generation |
+| `LocalMusicGenerationResult` | Response for local music generation |
 | `TranscriptionResult` | Response for audio transcription |
 | `AudioAnalysisResult` | Basic audio analysis response |
 | `AdvancedAudioAnalysisResult` | Advanced analysis with HPSS, chromagram |
@@ -190,6 +166,40 @@ sharp --help
 | `SourceSeparationResult` | Response for source separation |
 | `FrequencyBandEnergy` | 7-band frequency analysis |
 | `AudioDynamicsResult` | Comprehensive audio dynamics |
+| `PlyFileResult` | PLY file reading result |
+| `SystemInfo` | OS/architecture/MPS info |
+| `ModelInfo` | Available model metadata |
+| `CleanupResult` | Temp file cleanup result |
+
+## Tech Stack
+
+| Layer | Technology |
+|-------|------------|
+| Desktop Framework | [Tauri 2.0](https://tauri.app) |
+| Frontend | [React 19](https://react.dev), [TypeScript 5.9](https://www.typescriptlang.org) |
+| Styling | [TailwindCSS v4](https://tailwindcss.com) |
+| State Management | [Zustand](https://github.com/pmndrs/zustand) |
+| 3D Rendering | [Three.js](https://threejs.org), [SparkJS](https://github.com/orgs/spark-js) |
+| Backend | Rust with tokio, serde, reqwest |
+| ML Runtime | Python 3.11+ (Conda environments) |
+| Local Inference | CoreML (Swift), PyTorch MPS (Apple Silicon) |
+| Cloud APIs | [FAL.ai](https://fal.ai), [ElevenLabs](https://elevenlabs.io) |
+
+### External ML Dependencies
+
+| Model/API | Hosting | Used By |
+|-----------|---------|---------|
+| FAL.ai GPT Image 1.5 | Cloud API | `generate_image`, `edit_image` |
+| FAL.ai Qwen Image Layered | Cloud API | `detect_layers` |
+| FAL.ai Flux Dev | Cloud API | `stylize_image` |
+| Depth Anything 3 CoreML | Local Swift binary | `estimate_depth` |
+| ML-SHARP | Local (conda "sharp") | `generate_splat` |
+| Wan 2.1/2.2 | Local (conda "wan") | `generate_video` |
+| OpenCV / MediaPipe | Local Python | `extract_control` |
+| ElevenLabs API | Cloud API | `generate_music`, `transcribe_audio` |
+| librosa | Local Python | All audio analysis commands |
+| Demucs | Local Python | `separate_audio_sources` |
+| Kandinsky 2.2 | Local (conda "kandinsky") | `generate_kandinsky_image` |
 
 ### State Management (TypeScript)
 
@@ -245,37 +255,35 @@ export FAL_KEY="..."           # FAL.ai API key
 export ELEVENLABS_API_KEY="..."  # ElevenLabs API key
 ```
 
-## Tech Stack Summary
-
-| Layer | Technology |
-|-------|------------|
-| Desktop Framework | Tauri 2.0 |
-| Frontend UI | React 18, TypeScript |
-| Styling | TailwindCSS |
-| State Management | Zustand |
-| Backend | Rust |
-| ML Runtime | Python 3.11 (Conda) |
-| Local Inference | CoreML (Swift), PyTorch (MPS) |
-| Cloud APIs | FAL.ai, ElevenLabs |
-
 ## Development
 
 ```bash
-# Install dependencies
+# Install frontend dependencies
 bun install
 
-# Run with Tauri (development)
+# Run in development mode (Vite + Tauri window)
 bun run tauri dev
 
 # Build for production
 bun run tauri build
 
-# Type check (frontend)
+# Type check frontend
 npx tsc --noEmit
 
-# Rust check (backend)
+# Check Rust backend
 cd src-tauri && cargo check
 ```
+
+### Environment Variables
+
+| Variable | Required | Purpose |
+|----------|----------|---------|
+| `FAL_KEY` | Yes (for cloud features) | FAL.ai API key |
+| `ELEVENLABS_API_KEY` | Yes (for cloud features) | ElevenLabs API key |
+| `SILMARIL_DATA_DIR` | No | Data directory (default: `~/.silmaril`) |
+| `SILMARIL_SCRIPTS_DIR` | No | Python scripts directory |
+| `SILMARIL_DA3_DIR` | No | DA3CoreML directory |
+| `SILMARIL_WAN_MODELS_DIR` | No | Wan model directory |
 
 ## HTTP API Endpoints
 
@@ -551,6 +559,16 @@ if use_cloud_apis() {
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
+## Contributing
+
+Contributions are welcome! Please feel free to submit a Pull Request.
+
+1. Fork the repository
+2. Create a feature branch (`git checkout -b feature/amazing-feature`)
+3. Commit your changes (`git commit -m 'Add amazing feature'`)
+4. Push to the branch (`git push origin feature/amazing-feature`)
+5. Open a Pull Request
+
 ## License
 
-MIT
+Distributed under the MIT License. See [`LICENSE`](LICENSE) for more information.

@@ -159,36 +159,18 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Main Content - All tabs stay mounted, hidden via CSS to preserve state */}
+      {/* Main Content - Lazy mount panels (state preserved in Zustand) */}
       <main className="px-8 pb-20">
         <div className="max-w-6xl mx-auto">
-          <div style={{ display: activeTab === "generate" ? "block" : "none" }}>
-            <GeneratePanel />
-          </div>
-          <div style={{ display: activeTab === "edit" ? "block" : "none" }}>
-            <EditPanel />
-          </div>
-          <div style={{ display: activeTab === "layers" ? "block" : "none" }}>
-            <LayersPanel />
-          </div>
-          <div style={{ display: activeTab === "depth" ? "block" : "none" }}>
-            <DepthPanel />
-          </div>
-          <div style={{ display: activeTab === "splat" ? "block" : "none" }}>
-            <SplatPanel />
-          </div>
-          <div style={{ display: activeTab === "music" ? "block" : "none" }}>
-            <MusicPanel />
-          </div>
-          <div style={{ display: activeTab === "local_music" ? "block" : "none" }}>
-            <LocalMusicPanel />
-          </div>
-          <div style={{ display: activeTab === "video" ? "block" : "none" }}>
-            <VideoPanel />
-          </div>
-          <div style={{ display: activeTab === "dynamics" ? "block" : "none" }}>
-            <DynamicsPanel />
-          </div>
+          {activeTab === "generate" && <GeneratePanel />}
+          {activeTab === "edit" && <EditPanel />}
+          {activeTab === "layers" && <LayersPanel />}
+          {activeTab === "depth" && <DepthPanel />}
+          {activeTab === "splat" && <SplatPanel />}
+          {activeTab === "music" && <MusicPanel />}
+          {activeTab === "local_music" && <LocalMusicPanel />}
+          {activeTab === "video" && <VideoPanel />}
+          {activeTab === "dynamics" && <DynamicsPanel />}
         </div>
       </main>
 
@@ -1182,6 +1164,12 @@ function DepthPanel() {
 	  const [draftBillboard, setDraftBillboard] = useState(true);
 	  const [draftAlwaysOnTop, setDraftAlwaysOnTop] = useState(true);
 
+	  // Stylization state
+	  const [stylizePrompt, setStylizePrompt] = useState("golden metallic text with dramatic lighting");
+	  const [stylizeStrength, setStylizeStrength] = useState(0.65);
+	  const [stylizedResult, setStylizedResult] = useState<string | null>(null);
+	  const [isStylizing, setIsStylizing] = useState(false);
+
 	  useEffect(() => {
 	    if (!sceneStats || didAutoSize.current) return;
 	    const suggested = Math.max(sceneStats.radius * 0.06, 0.06);
@@ -1468,6 +1456,43 @@ function DepthPanel() {
 	    });
 	  };
 
+	  // Stylize text using FAL.ai image-to-image
+	  const handleStylize = async () => {
+	    if (!stylizePrompt.trim()) return;
+	    const snapshot = viewportRef.current?.takeSnapshotPngDataUrl();
+	    if (!snapshot) {
+	      setSplat({ error: "Could not capture viewport snapshot" });
+	      return;
+	    }
+
+	    setIsStylizing(true);
+	    setStylizedResult(null);
+	    setSplat({ error: null });
+
+	    try {
+	      const response = await invoke<{ success: boolean; url?: string; error?: string }>("stylize_image", {
+	        prompt: stylizePrompt.trim(),
+	        imageBase64: snapshot,
+	        strength: stylizeStrength,
+	      });
+
+	      if (response.success && response.url) {
+	        setStylizedResult(response.url);
+	        setSplat({ successMessage: "Stylization complete" });
+	        if (successTimeoutRef.current) clearTimeout(successTimeoutRef.current);
+	        successTimeoutRef.current = setTimeout(() => {
+	          if (isMountedRef.current) setSplat({ successMessage: null });
+	        }, 3000);
+	      } else {
+	        setSplat({ error: response.error || "Stylization failed" });
+	      }
+	    } catch (err) {
+	      setSplat({ error: `Stylization failed: ${getErrorMessage(err)}` });
+	    } finally {
+	      setIsStylizing(false);
+	    }
+	  };
+
 	  return (
 	    <div className="grid lg:grid-cols-[420px,1fr] gap-16">
 	      {/* Sidebar */}
@@ -1549,6 +1574,74 @@ function DepthPanel() {
 	              <p className="text-[14px] text-[#c9a227]">{textPlacements.length}</p>
 	            </div>
 	          </div>
+	        </div>
+
+	        {/* Stylize */}
+	        <div className="border border-[#18171a] bg-[#08080a] p-6 space-y-5">
+	          <p className="text-[10px] tracking-[0.3em] uppercase text-[#5a5550]">AI Stylize</p>
+	          <p className="text-[11px] text-[#5a5550] -mt-3">
+	            Transform the viewport using FAL.ai Flux image-to-image
+	          </p>
+
+	          <div>
+	            <FieldLabel>Style Prompt</FieldLabel>
+	            <input
+	              value={stylizePrompt}
+	              onChange={(e) => setStylizePrompt(e.target.value)}
+	              className={inputClass}
+	              placeholder="Describe the style you want..."
+	            />
+	          </div>
+
+	          <div>
+	            <div className="flex justify-between text-[10px] text-[#5a5550] mb-1">
+	              <span>Strength</span>
+	              <span>{Math.round(stylizeStrength * 100)}%</span>
+	            </div>
+	            <input
+	              type="range"
+	              min="0.1"
+	              max="1"
+	              step="0.05"
+	              value={stylizeStrength}
+	              onChange={(e) => setStylizeStrength(Number(e.target.value))}
+	              className="w-full"
+	            />
+	            <p className="mt-1 text-[10px] text-[#5a5550]">
+	              Low = subtle changes, High = dramatic transformation
+	            </p>
+	          </div>
+
+	          <button
+	            onClick={handleStylize}
+	            disabled={!stylizePrompt.trim() || (!plyBase64 && !plyUrl) || isStylizing}
+	            className={`w-full py-3 border text-[10px] tracking-[0.2em] uppercase transition-colors ${
+	              !stylizePrompt.trim() || (!plyBase64 && !plyUrl) || isStylizing
+	                ? "border-[#18171a] text-[#3d3a38] cursor-not-allowed"
+	                : "border-[#c9a227]/30 text-[#c9a227] hover:bg-[#c9a227]/10"
+	            }`}
+	          >
+	            {isStylizing ? "Stylizing..." : "Stylize Scene"}
+	          </button>
+
+	          {stylizedResult && (
+	            <div className="space-y-3">
+	              <img
+	                src={stylizedResult}
+	                alt="Stylized"
+	                className="w-full border border-[#18171a]"
+	              />
+	              <a
+	                href={stylizedResult}
+	                download="stylized_scene.png"
+	                target="_blank"
+	                rel="noopener noreferrer"
+	                className={`${softButtonClass} block text-center`}
+	              >
+	                Download Stylized
+	              </a>
+	            </div>
+	          )}
 	        </div>
 
 	        {/* Text */}
@@ -3166,11 +3259,11 @@ function DynamicsPanel() {
   // Full audio dynamics analysis for Wan audio-reactive (includes source separation)
   const handleFullDynamics = async () => {
     if (!envelope.audioBase64) return;
-    setEnvelope({ isAnalyzingDynamics: true, isSeparating: true });
+    setEnvelope({ isAnalyzingDynamics: true, isSeparating: true, error: null });
 
     try {
-      // Run dynamics analysis and source separation in parallel
-      const [dynamicsResponse, separationResponse] = await Promise.all([
+      // Run dynamics analysis and source separation in parallel (use allSettled to handle partial failures)
+      const [dynamicsResult, separationResult] = await Promise.allSettled([
         invoke<{
           success: boolean;
           rms_envelope?: number[];
@@ -3215,10 +3308,15 @@ function DynamicsPanel() {
         }),
       ]);
 
+      // Extract results (handle rejected promises gracefully)
+      const dynamicsResponse = dynamicsResult.status === "fulfilled" ? dynamicsResult.value : null;
+      const separationResponse = separationResult.status === "fulfilled" ? separationResult.value : null;
+
       const updates: Partial<typeof envelope> = {};
+      const errors: string[] = [];
 
       // Process dynamics results
-      if (dynamicsResponse.success) {
+      if (dynamicsResponse?.success) {
         Object.assign(updates, {
           energyCurve: dynamicsResponse.rms_envelope || [],
           peakCurve: dynamicsResponse.peak_envelope || [],
@@ -3246,10 +3344,15 @@ function DynamicsPanel() {
           frameEnergies: dynamicsResponse.rms_envelope || [],
           reactiveExportReady: true,
         });
+      } else {
+        const err = dynamicsResult.status === "rejected"
+          ? String(dynamicsResult.reason)
+          : dynamicsResponse?.error || "Dynamics analysis failed";
+        errors.push(err);
       }
 
       // Process source separation results
-      if (separationResponse.success) {
+      if (separationResponse?.success) {
         Object.assign(updates, {
           vocalsCurve: separationResponse.vocals_envelope || [],
           musicCurve: separationResponse.music_envelope || [],
@@ -3262,22 +3365,24 @@ function DynamicsPanel() {
           selectedTrackIndex: null,
           playingIsolated: false,
         });
-      }
-
-      // Apply all updates and reset loading states
-      if (dynamicsResponse.success || separationResponse.success) {
-        setEnvelope({ ...updates, isAnalyzingDynamics: false, isSeparating: false });
       } else {
-        setEnvelope({ isAnalyzingDynamics: false, isSeparating: false });
+        const err = separationResult.status === "rejected"
+          ? String(separationResult.reason)
+          : separationResponse?.error || "Source separation failed";
+        errors.push(err);
       }
 
-      // Report any errors
-      if (!dynamicsResponse.success && !separationResponse.success) {
-        setEnvelope({ error: dynamicsResponse.error || separationResponse.error || "Full analysis failed" });
-      } else if (!dynamicsResponse.success) {
-        console.warn("Dynamics analysis failed:", dynamicsResponse.error);
-      } else if (!separationResponse.success) {
-        console.warn("Source separation failed:", separationResponse.error);
+      // Apply updates and set error if both failed
+      setEnvelope({
+        ...updates,
+        isAnalyzingDynamics: false,
+        isSeparating: false,
+        error: errors.length === 2 ? errors.join("; ") : null,
+      });
+
+      // Log partial failures
+      if (errors.length === 1) {
+        console.warn("Partial analysis failure:", errors[0]);
       }
     } catch (err) {
       const errorMsg = getErrorMessage(err);

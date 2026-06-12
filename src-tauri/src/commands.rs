@@ -16,6 +16,17 @@ fn path_to_str(path: &Path) -> Result<&str, String> {
         .ok_or_else(|| format!("Invalid UTF-8 in path: {}", path.display()))
 }
 
+/// Helper to truncate stderr to avoid huge error messages (max 8KB)
+fn truncate_stderr(stderr: &[u8]) -> String {
+    const MAX_LEN: usize = 8192;
+    let s = String::from_utf8_lossy(stderr);
+    if s.len() <= MAX_LEN {
+        s.into_owned()
+    } else {
+        format!("{}...[truncated, {} total bytes]", &s[..MAX_LEN], s.len())
+    }
+}
+
 // ============================================================================
 // Image Generation Commands
 // ============================================================================
@@ -68,7 +79,7 @@ if result.get('images'):
         .map_err(|e| format!("Failed to run Python: {}", e))?;
 
     if !result.status.success() {
-        let stderr = String::from_utf8_lossy(&result.stderr);
+        let stderr = truncate_stderr(&result.stderr);
         return Err(format!("Generation failed: {}", stderr));
     }
 
@@ -128,11 +139,99 @@ if result.get('images'):
         .map_err(|e| format!("Failed to run Python: {}", e))?;
 
     if !result.status.success() {
-        let stderr = String::from_utf8_lossy(&result.stderr);
+        let stderr = truncate_stderr(&result.stderr);
         return Err(format!("Edit failed: {}", stderr));
     }
 
     let url = String::from_utf8_lossy(&result.stdout).trim().to_string();
+
+    Ok(ImageGenerationResult {
+        success: true,
+        url: Some(url),
+        error: None,
+    })
+}
+
+/// Stylize an image using FAL.ai Flux image-to-image
+#[tauri::command]
+pub async fn stylize_image(
+    _state: State<'_, AppState>,
+    prompt: String,
+    image_base64: String,
+    strength: f32,
+) -> Result<ImageGenerationResult, String> {
+    tracing::info!("Stylizing image with prompt: {}", prompt);
+
+    // Clamp strength to valid range
+    let strength = strength.clamp(0.1, 1.0);
+
+    let params = serde_json::json!({
+        "prompt": prompt,
+        "image_base64": image_base64,
+        "strength": strength
+    });
+
+    let result = Command::new("python3")
+        .args([
+            "-c",
+            r#"
+import fal_client
+import os
+import json
+import base64
+import tempfile
+
+params = json.loads(os.environ.get('SILMARIL_PARAMS', '{}'))
+image_b64 = params.get('image_base64', '')
+prompt = params.get('prompt', '')
+strength = params.get('strength', 0.75)
+
+# Handle data URL format
+if ',' in image_b64:
+    image_b64 = image_b64.split(',')[1]
+
+# Save to temp file for upload
+with tempfile.NamedTemporaryFile(suffix='.png', delete=False) as f:
+    f.write(base64.b64decode(image_b64))
+    temp_path = f.name
+
+# Upload to FAL
+image_url = fal_client.upload_file(temp_path)
+os.unlink(temp_path)
+
+# Use Flux dev image-to-image for stylization
+result = fal_client.subscribe(
+    "fal-ai/flux/dev/image-to-image",
+    arguments={
+        "prompt": prompt,
+        "image_url": image_url,
+        "strength": strength,
+        "num_inference_steps": 28,
+        "guidance_scale": 3.5
+    }
+)
+
+if result.get('images'):
+    img = result['images'][0]
+    print(img.get('url', ''))
+else:
+    print('')
+"#,
+        ])
+        .env("SILMARIL_PARAMS", params.to_string())
+        .output()
+        .await
+        .map_err(|e| format!("Failed to run Python: {}", e))?;
+
+    if !result.status.success() {
+        let stderr = truncate_stderr(&result.stderr);
+        return Err(format!("Stylization failed: {}", stderr));
+    }
+
+    let url = String::from_utf8_lossy(&result.stdout).trim().to_string();
+    if url.is_empty() {
+        return Err("Stylization returned no image".to_string());
+    }
 
     Ok(ImageGenerationResult {
         success: true,
@@ -183,7 +282,7 @@ print(json.dumps(result))
         .map_err(|e| format!("Failed to run Python: {}", e))?;
 
     if !result.status.success() {
-        let stderr = String::from_utf8_lossy(&result.stderr);
+        let stderr = truncate_stderr(&result.stderr);
         return Err(format!("Layer detection failed: {}", stderr));
     }
 
@@ -274,7 +373,7 @@ pub async fn estimate_depth(
         .map_err(|e| format!("Failed to run DA3CoreML: {}", e))?;
 
     if !result.status.success() {
-        let stderr = String::from_utf8_lossy(&result.stderr);
+        let stderr = truncate_stderr(&result.stderr);
         return Err(format!("Depth estimation failed: {}", stderr));
     }
 
@@ -382,7 +481,7 @@ pub async fn generate_splat(
         .map_err(|e| format!("Failed to run ML-SHARP: {}", e))?;
 
     if !result.status.success() {
-        let stderr = String::from_utf8_lossy(&result.stderr);
+        let stderr = truncate_stderr(&result.stderr);
         let stdout = String::from_utf8_lossy(&result.stdout);
         tracing::error!("ML-SHARP failed with status: {:?}", result.status);
         tracing::error!("stderr: {}", stderr);
@@ -537,7 +636,7 @@ pub async fn generate_video(
         .map_err(|e| format!("Failed to run video generation: {}", e))?;
 
     if !result.status.success() {
-        let stderr = String::from_utf8_lossy(&result.stderr);
+        let stderr = truncate_stderr(&result.stderr);
         return Err(format!("Video generation failed: {}", stderr));
     }
 
@@ -589,7 +688,7 @@ pub async fn extract_control(
         .map_err(|e| format!("Failed to extract control: {}", e))?;
 
     if !result.status.success() {
-        let stderr = String::from_utf8_lossy(&result.stderr);
+        let stderr = truncate_stderr(&result.stderr);
         return Err(format!("Control extraction failed: {}", stderr));
     }
 
@@ -749,7 +848,7 @@ pub async fn generate_local_music(
 
     // 6. Output Handling
     if !result.status.success() {
-        let stderr = String::from_utf8_lossy(&result.stderr);
+        let stderr = truncate_stderr(&result.stderr);
         tracing::error!("Music generation failed. Stderr: {}", stderr);
         return Err(format!("Generation process failed: {}", stderr));
     }
@@ -758,16 +857,25 @@ pub async fn generate_local_music(
         return Err("Output audio file was not created by the generator script.".to_string());
     }
 
-    // Read audio and convert to base64
-    // Note: For large files, we should use `read_file` chunking or asset protocol.
-    // Given the 300s limit, 5MB WAV is acceptable for base64 here but borderline.
-    let audio_bytes = fs::read(&output_path)
-        .map_err(|e| format!("Failed to read generated audio: {}", e))?;
-    let audio_base64 = format!("data:audio/wav;base64,{}", BASE64.encode(&audio_bytes));
+    // For files >1MB, use file path directly (frontend will use convertFileSrc)
+    // This avoids 33% IPC bloat from base64 and reduces memory pressure
+    let file_size = fs::metadata(&output_path)
+        .map(|m| m.len())
+        .unwrap_or(0);
+
+    let audio_url = if file_size > 1_000_000 {
+        // Large file: return file path for asset protocol
+        format!("file://{}", output_path.display())
+    } else {
+        // Small file: base64 is fine
+        let audio_bytes = fs::read(&output_path)
+            .map_err(|e| format!("Failed to read generated audio: {}", e))?;
+        format!("data:audio/wav;base64,{}", BASE64.encode(&audio_bytes))
+    };
 
     Ok(LocalMusicGenerationResult {
         success: true,
-        audio_url: Some(audio_base64),
+        audio_url: Some(audio_url),
         error: None,
     })
 }
@@ -877,7 +985,7 @@ pub async fn analyze_audio(
         .map_err(|e| format!("Failed to analyze audio: {}", e))?;
 
     if !result.status.success() {
-        let stderr = String::from_utf8_lossy(&result.stderr);
+        let stderr = truncate_stderr(&result.stderr);
         return Err(format!("Audio analysis failed: {}", stderr));
     }
 
@@ -1021,7 +1129,7 @@ print(json.dumps(result))
     let _ = fs::remove_file(&temp_path);
 
     if !result.status.success() {
-        let stderr = String::from_utf8_lossy(&result.stderr);
+        let stderr = truncate_stderr(&result.stderr);
         return Err(format!("Audio analysis failed: {}", stderr));
     }
 
@@ -1192,7 +1300,7 @@ print(json.dumps(result))
     let _ = fs::remove_file(&temp_path);
 
     let stdout = String::from_utf8_lossy(&result.stdout);
-    let stderr = String::from_utf8_lossy(&result.stderr);
+    let stderr = truncate_stderr(&result.stderr);
 
     tracing::info!("Python stdout: {}", stdout);
     if !stderr.is_empty() {
@@ -1471,7 +1579,7 @@ print(json.dumps(result))
     let _ = fs::remove_dir_all(&output_dir);
 
     let stdout = String::from_utf8_lossy(&result.stdout);
-    let stderr = String::from_utf8_lossy(&result.stderr);
+    let stderr = truncate_stderr(&result.stderr);
 
     tracing::info!("Source separation completed");
     if !stderr.is_empty() && !result.status.success() {
@@ -1639,7 +1747,7 @@ print("OK")
         .map_err(|e| format!("Failed to run Kandinsky: {}", e))?;
 
     if !result.status.success() {
-        let stderr = String::from_utf8_lossy(&result.stderr);
+        let stderr = truncate_stderr(&result.stderr);
         return Err(format!("Kandinsky generation failed: {}", stderr));
     }
 
@@ -1668,8 +1776,7 @@ pub async fn generate_kandinsky_video(
 ) -> Result<VideoGenerationResult, String> {
     tracing::info!("Kandinsky 5 video requested: {}", prompt);
 
-    // Kandinsky 5 Video requires specific MPS-compatible setup not yet available
-    Err("Kandinsky 5 Video is not yet available for MPS. Use Wan 2.1/2.2 for video generation.".to_string())
+    Err("Kandinsky 5 Video requires specific MPS-compatible setup which is not yet available on Apple Silicon. Use Wan 2.1/2.2 for local video generation instead.".to_string())
 }
 
 // ============================================================================
@@ -1943,7 +2050,7 @@ except Exception as e:
     let _ = fs::remove_file(&temp_path);
 
     let stdout = String::from_utf8_lossy(&result.stdout);
-    let stderr = String::from_utf8_lossy(&result.stderr);
+    let stderr = truncate_stderr(&result.stderr);
 
     tracing::info!("Audio dynamics analysis completed");
     if !stderr.is_empty() {

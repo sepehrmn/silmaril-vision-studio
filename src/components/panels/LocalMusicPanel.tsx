@@ -1,5 +1,5 @@
-import { useRef, useEffect, useState, useCallback } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useRef, useEffect, useCallback } from "react";
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { useAppStore } from "../../store";
 import {
   SectionTitle,
@@ -8,6 +8,12 @@ import {
   ErrorDisplay,
   getErrorMessage,
 } from "../common";
+
+// Pre-generate stable visualization bar heights (avoids re-render jitter)
+const VISUALIZATION_BARS = Array.from({ length: 30 }, (_, i) => ({
+  height: 20 + ((i * 17 + 7) % 80), // Deterministic pseudo-random
+  opacity: 0.3 + ((i * 13 + 3) % 70) / 100,
+}));
 
 export function LocalMusicPanel() {
   const localMusic = useAppStore((state) => state.localMusic);
@@ -24,14 +30,24 @@ export function LocalMusicPanel() {
   } = localMusic;
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const animationFrameRef = useRef<number | null>(null);
+  // Use ref during recording to avoid state updates on every mouse move
+  const recordingBufferRef = useRef<{ x: number; y: number; t: number }[]>([]);
 
-  // Optimized drawing loop
+  // Cache canvas context on mount
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (canvas) {
+      ctxRef.current = canvas.getContext("2d");
+    }
+  }, []);
+
+  // Optimized drawing loop - uses cached context
   const drawCanvas = useCallback(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const ctx = ctxRef.current;
+    if (!canvas || !ctx) return;
 
     // Clear
     ctx.fillStyle = "#08080a";
@@ -52,20 +68,21 @@ export function LocalMusicPanel() {
     }
     ctx.stroke();
 
-    // Draw path
-    if (telemetryData.length > 0) {
+    // Draw path - use buffer during recording, state otherwise
+    const dataSource = isRecordingTelemetry ? recordingBufferRef.current : telemetryData;
+    if (dataSource.length > 0) {
       ctx.strokeStyle = "#c9a227";
       ctx.lineWidth = 2;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.beginPath();
-      
-      const first = telemetryData[0];
+
+      const first = dataSource[0];
       ctx.moveTo(first.x * canvas.width, first.y * canvas.height);
-      
+
       // Simplify path for rendering performance if needed (omitted for now as count < 10k)
-      for (let i = 1; i < telemetryData.length; i++) {
-        const point = telemetryData[i];
+      for (let i = 1; i < dataSource.length; i++) {
+        const point = dataSource[i];
         ctx.lineTo(point.x * canvas.width, point.y * canvas.height);
       }
       ctx.stroke();
@@ -77,7 +94,7 @@ export function LocalMusicPanel() {
       ctx.fill();
 
       // End Point
-      const last = telemetryData[telemetryData.length - 1];
+      const last = dataSource[dataSource.length - 1];
       ctx.fillStyle = "#c9a227";
       ctx.beginPath();
       ctx.arc(last.x * canvas.width, last.y * canvas.height, 4, 0, Math.PI * 2);
@@ -97,9 +114,13 @@ export function LocalMusicPanel() {
   }, [telemetryData, isRecordingTelemetry]);
 
   // Request Animation Frame for smooth updates during recording
+  // Note: We intentionally exclude drawCanvas from deps to avoid loop re-registration
   useEffect(() => {
+    let isActive = true;
+
     if (isRecordingTelemetry) {
       const animate = () => {
+        if (!isActive) return;
         drawCanvas();
         animationFrameRef.current = requestAnimationFrame(animate);
       };
@@ -109,43 +130,58 @@ export function LocalMusicPanel() {
     }
 
     return () => {
+      isActive = false;
       if (animationFrameRef.current) {
         cancelAnimationFrame(animationFrameRef.current);
       }
     };
-  }, [isRecordingTelemetry, drawCanvas]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isRecordingTelemetry]);
 
-  // Handle Input
+  // Redraw when telemetry data changes (after recording stops)
+  useEffect(() => {
+    if (!isRecordingTelemetry) {
+      drawCanvas();
+    }
+  }, [telemetryData, isRecordingTelemetry, drawCanvas]);
+
+  // Handle Input - push to ref during recording (no state updates = no re-renders)
   const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!isRecordingTelemetry) return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;
-    
+
     const rect = canvas.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width;
     const y = (e.clientY - rect.top) / rect.height;
-    
+
     // Clamp 0-1
     const cx = Math.max(0, Math.min(1, x));
     const cy = Math.max(0, Math.min(1, y));
     const t = Date.now();
 
-    // Use functional state update for atomicity
-    setLocalMusic({
-      telemetryData: [...telemetryData, { x: cx, y: cy, t }],
-    });
+    // Push to buffer ref (no state update = no re-render)
+    recordingBufferRef.current.push({ x: cx, y: cy, t });
   };
 
   const toggleRecording = () => {
-    setLocalMusic({ isRecordingTelemetry: !isRecordingTelemetry });
-    if (!isRecordingTelemetry) {
-        setLocalMusic({ telemetryData: [] }); // Clear on start
+    if (isRecordingTelemetry) {
+      // Stopping: sync buffer to state
+      setLocalMusic({
+        isRecordingTelemetry: false,
+        telemetryData: [...recordingBufferRef.current],
+      });
+    } else {
+      // Starting: clear buffer and state
+      recordingBufferRef.current = [];
+      setLocalMusic({ isRecordingTelemetry: true, telemetryData: [] });
     }
   };
 
   const handleGenerate = async () => {
     if (!prompt.trim()) return;
+    // Clear previous result immediately to free memory (base64 audio can be 5-7MB)
     setLocalMusic({ isLoading: true, error: null, result: null });
 
     try {
@@ -159,7 +195,11 @@ export function LocalMusicPanel() {
       );
 
       if (response.success && response.audio_url) {
-        setLocalMusic({ result: response.audio_url, isLoading: false });
+        // Convert file:// URLs to asset:// for Tauri's asset protocol
+        const audioUrl = response.audio_url.startsWith("file://")
+          ? convertFileSrc(response.audio_url.replace("file://", ""))
+          : response.audio_url;
+        setLocalMusic({ result: audioUrl, isLoading: false });
       } else {
         setLocalMusic({
           error: response.error || "Generation failed",
@@ -232,7 +272,10 @@ export function LocalMusicPanel() {
                   {isRecordingTelemetry ? "Stop Rec" : "Record"}
                 </button>
                 <button
-                  onClick={() => setLocalMusic({ telemetryData: [] })}
+                  onClick={() => {
+                    recordingBufferRef.current = [];
+                    setLocalMusic({ telemetryData: [] });
+                  }}
                   disabled={isRecordingTelemetry}
                   className={`px-3 py-1 text-[9px] tracking-[0.2em] uppercase border border-[#18171a] text-[#807a70] ${isRecordingTelemetry ? "opacity-50 cursor-not-allowed" : "hover:text-red-400"}`}
                 >
@@ -273,16 +316,16 @@ export function LocalMusicPanel() {
           {result ? (
             <div className="w-full space-y-6 z-10">
               <div className="w-full h-32 flex items-center justify-center bg-[#0c0c0e] border border-[#18171a] relative">
-                 {/* Simple Visualization */}
+                 {/* Simple Visualization - uses pre-generated stable values */}
                  <div className="flex gap-1 items-end h-16 w-full justify-center px-4">
-                    {[...Array(30)].map((_, i) => (
-                        <div 
-                            key={i} 
-                            className="w-1.5 bg-[#c9a227]" 
-                            style={{ 
-                                height: `${20 + Math.random() * 80}%`, 
-                                opacity: 0.3 + Math.random() * 0.7 
-                            }} 
+                    {VISUALIZATION_BARS.map((bar, i) => (
+                        <div
+                            key={i}
+                            className="w-1.5 bg-[#c9a227]"
+                            style={{
+                                height: `${bar.height}%`,
+                                opacity: bar.opacity
+                            }}
                         />
                     ))}
                  </div>

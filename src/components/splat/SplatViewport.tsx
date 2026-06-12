@@ -7,7 +7,7 @@ import { TextGeometry } from "three/examples/jsm/geometries/TextGeometry.js";
 import helvetikerRegular from "three/examples/fonts/helvetiker_regular.typeface.json";
 import helvetikerBold from "three/examples/fonts/helvetiker_bold.typeface.json";
 import { SplatMesh, SplatFileType } from "@sparkjsdev/spark";
-import { invoke } from "@tauri-apps/api/core";
+import { readFile } from "@tauri-apps/plugin-fs";
 import type { TextPlacement } from "../../store";
 
 export type SplatViewportMode = "select" | "place";
@@ -389,16 +389,15 @@ export const SplatViewport = forwardRef<SplatViewportHandle, SplatViewportProps>
           // Read directly from filesystem - handles large files (60MB+)
           fileBytes = await readFile(plyUrl);
         } else if (plyBase64) {
-          // Fallback: decode base64
+          // Decode base64 efficiently using fetch + blob
           const base64Match = plyBase64.match(/^data:[^;]+;base64,(.+)$/);
           if (base64Match) {
-            const binaryString = atob(base64Match[1]);
-            fileBytes = new Uint8Array(binaryString.length);
-            for (let i = 0; i < binaryString.length; i++) {
-              fileBytes[i] = binaryString.charCodeAt(i);
-            }
+            // Use fetch to decode base64 efficiently (avoids byte-by-byte loop)
+            const response = await fetch(plyBase64);
+            const buffer = await response.arrayBuffer();
+            fileBytes = new Uint8Array(buffer);
           } else {
-            // Try fetch as fallback for smaller files
+            // Direct URL fetch
             const buffer = await (await fetch(plyBase64)).arrayBuffer();
             fileBytes = new Uint8Array(buffer);
           }
@@ -536,14 +535,27 @@ export const SplatViewport = forwardRef<SplatViewportHandle, SplatViewportProps>
         group.add(mesh);
         textMeshByIdRef.current.set(placement.id, mesh);
       } else {
-        // Update transform + styling.
+        // Update transform + styling (only recreate material if style changed)
         existing.position.set(placement.position.x, placement.position.y, placement.position.z);
         existing.visible = placement.visible !== false;
-        if (existing.material instanceof THREE.MeshStandardMaterial) {
-          existing.material.dispose();
-        }
-        existing.material = createTextMaterial(placement, selected);
         existing.renderOrder = placement.alwaysOnTop ? 10 : 0;
+
+        // Check if material needs update (color, opacity, selection changed)
+        const mat = existing.material as THREE.MeshStandardMaterial;
+        const needsMaterialUpdate =
+          existing.userData.__selected !== selected ||
+          existing.userData.__color !== placement.style.color ||
+          existing.userData.__opacity !== placement.style.opacity ||
+          existing.userData.__alwaysOnTop !== placement.alwaysOnTop;
+
+        if (needsMaterialUpdate) {
+          mat.dispose();
+          existing.material = createTextMaterial(placement, selected);
+          existing.userData.__selected = selected;
+          existing.userData.__color = placement.style.color;
+          existing.userData.__opacity = placement.style.opacity;
+          existing.userData.__alwaysOnTop = placement.alwaysOnTop;
+        }
       }
     }
   }, [fonts, textPlacements, selectedTextId]);

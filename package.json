@@ -1,7 +1,8 @@
 {
   "name": "silmaril-vision-studio",
   "version": "1.0.0",
-  "description": "Creative AI agent platform - Tauri desktop app",
+  "private": true,
+  "description": "AI-powered creative media studio — image generation, 3D Gaussian splatting, video generation, music synthesis, and audio analysis on macOS",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,6 +10,24 @@
     "preview": "vite preview",
     "tauri": "tauri"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sepehrmn/silmaril-vision-studio.git"
+  },
+  "keywords": [
+    "ai",
+    "creative",
+    "media",
+    "generation",
+    "tauri",
+    "react",
+    "rust",
+    "machine-learning",
+    "gaussian-splatting",
+    "video-generation",
+    "music-generation"
+  ],
+  "license": "MIT",
   "dependencies": {
     "@sparkjsdev/spark": "^0.1.10",
     "@tauri-apps/api": "^2.9.1",

@@ -106,6 +106,7 @@ pub fn run() {
             // Image Generation
             commands::generate_image,
             commands::edit_image,
+            commands::stylize_image,
             commands::detect_layers,
 
             // Depth & 3D

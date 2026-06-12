@@ -36,28 +36,41 @@ logging.basicConfig(
 logger = logging.getLogger("SilmarilMusic")
 
 # -----------------------------------------------------------------------------
-# Dependency Checks
+# Dependency Checks (Lazy Loading for MLX to avoid startup penalty)
 # -----------------------------------------------------------------------------
 
-HAS_MLX = False
-try:
-    import mlx.core as mx
-    # Trigger a small computation to ensure Metal backend is active
-    _ = mx.zeros((1,))
-    HAS_MLX = True
-    logger.info("Apple MLX detected. Metal acceleration enabled.")
-except ImportError:
-    pass
-except Exception as e:
-    logger.warning(f"MLX found but failed to initialize: {e}")
-
+# NumPy is always needed for I/O
 HAS_NUMPY = False
+np = None
+wavfile = None
 try:
     import numpy as np
     from scipy.io import wavfile
     HAS_NUMPY = True
 except ImportError:
-    logger.warning("NumPy/SciPy not found. Fallback mode enabled.")
+    logger.warning("NumPy/SciPy not found. Cannot run.")
+
+# MLX is lazy-loaded on first use to avoid 3-5s startup penalty
+_mlx_module = None
+_mlx_checked = False
+
+def get_mlx():
+    """Lazy load MLX on first use. Returns mlx.core or None."""
+    global _mlx_module, _mlx_checked
+    if _mlx_checked:
+        return _mlx_module
+    _mlx_checked = True
+    try:
+        import mlx.core as mx
+        # Quick validation that Metal backend works
+        _ = mx.zeros((1,))
+        _mlx_module = mx
+        logger.info("Apple MLX detected. Metal acceleration enabled.")
+    except ImportError:
+        pass
+    except Exception as e:
+        logger.warning(f"MLX found but failed to initialize: {e}")
+    return _mlx_module
 
 # -----------------------------------------------------------------------------
 # Engines
@@ -71,7 +84,7 @@ class MLXEngine:
     SAMPLE_RATE = 44100
 
     @staticmethod
-    def interp_linear(x: mx.array, xp: mx.array, fp: mx.array) -> mx.array:
+    def interp_linear(x, xp, fp):
         """
         Differentiable linear interpolation implementation for MLX.
         Equivalent to np.interp(x, xp, fp).
@@ -125,76 +138,62 @@ class MLXEngine:
 
     @staticmethod
     def generate(duration: float, telemetry: List[Dict[str, float]]) -> np.ndarray:
+        mx = get_mlx()
+        if mx is None:
+            raise RuntimeError("MLX not available")
+
         logger.info(f"Synthesizing {duration}s on GPU (Metal)...")
-        
+
         sr = MLXEngine.SAMPLE_RATE
         total_samples = int(duration * sr)
-        
+
         # Time vector on GPU
-        # mx.linspace not in older versions, use arange
         t = mx.arange(total_samples, dtype=mx.float32) / sr
-        
-        # Telemetry tensors
+
+        # Telemetry tensors - vectorized extraction
         if not telemetry or len(telemetry) < 2:
-            # Default gesture
             tel_x_vals = mx.array([0.5, 0.8, 0.5])
             tel_y_vals = mx.array([0.4, 0.6, 0.3])
             tel_t_vals = mx.array([0.0, duration/2, duration])
         else:
-            tel_x_vals = mx.array([p['x'] for p in telemetry])
-            tel_y_vals = mx.array([p['y'] for p in telemetry])
-            tel_t_vals = mx.array([p['t'] for p in telemetry])
-            
-            # Normalize time to start at 0
+            # Single pass extraction using numpy then convert to MLX
+            tel_arr = np.array([(p['x'], p['y'], p['t']) for p in telemetry])
+            tel_x_vals = mx.array(tel_arr[:, 0])
+            tel_y_vals = mx.array(tel_arr[:, 1])
+            tel_t_vals = mx.array(tel_arr[:, 2])
+
+            # Normalize time
             tel_t_vals = tel_t_vals - tel_t_vals[0]
-            # Handle duration mismatch (loop or stretch?) -> Stretch
-            if tel_t_vals[-1] > 0:
-                tel_t_vals = tel_t_vals * (duration / tel_t_vals[-1])
-        
-        # 1. Interpolate Control Signals on GPU
-        # We map the discrete telemetry points to the full audio timeline
+            t_max = float(tel_t_vals[-1])
+            if t_max > 0:
+                tel_t_vals = tel_t_vals * (duration / t_max)
+
+        # Interpolate control signals on GPU
         ctrl_timbre = MLXEngine.interp_linear(t, tel_t_vals, tel_x_vals)
         ctrl_pitch = MLXEngine.interp_linear(t, tel_t_vals, tel_y_vals)
-        
-        # 2. Oscillator 1 (Bass Drone)
-        drone_freq = 55.0
-        drone = 0.3 * mx.sin(2 * mx.pi * drone_freq * t)
-        
-        # 3. Oscillator 2 (Lead FM)
-        # Pitch: Map 0-1 to 110Hz-880Hz (3 octaves)
-        # 2^(val*3) * 110
+
+        # Oscillator 1 (Bass Drone)
+        drone = 0.3 * mx.sin(2 * mx.pi * 55.0 * t)
+
+        # Oscillator 2 (Lead FM) - pitch mapped to 110-880Hz
         lead_freq_inst = 110.0 * mx.power(2.0, ctrl_pitch * 3.0)
-        
-        # Phase integration: cumsum
-        # Standard cumsum might be slow on large vectors? MLX optimizes this.
         lead_phase = mx.cumsum(lead_freq_inst) * (2 * mx.pi / sr)
-        
-        # FM Params
-        mod_ratio = 2.0
+
+        # FM synthesis
         mod_index = 1.0 + (ctrl_timbre * 5.0)
-        
-        modulator = mx.sin(lead_phase * mod_ratio) * mod_index
+        modulator = mx.sin(lead_phase * 2.0) * mod_index
         carrier = mx.sin(lead_phase + modulator)
-        
-        # Amp Env
+
+        # Amplitude envelope
         amp = 0.3 + (ctrl_timbre * 0.2)
         output = (carrier * amp) + drone
-        
-        # 4. Global Fade
-        fade_len = int(0.1 * sr)
-        # Create fade in/out masks (simpler to do post-generation on numpy if needed, 
-        # but let's do it here for purity)
-        # ...skipping for brevity, letting DSPEngine handle post-proc or just raw
-        
-        # 5. Move to CPU for I/O
-        # MLX eval happens here
+
+        # Move to CPU and normalize
         audio_np = np.array(output)
-        
-        # Normalize
         max_val = np.max(np.abs(audio_np))
         if max_val > 0:
             audio_np = audio_np / max_val * 0.9
-            
+
         return (audio_np * 32767).astype(np.int16)
 
 
@@ -271,52 +270,52 @@ def main():
             logger.error(f"Telemetry load error: {e}")
 
     # 2. Resample Telemetry (Fix: Non-uniform time distribution)
-    # We convert jittery mouse events into a uniform high-res control grid (e.g. 100Hz)
-    # This prevents timing distortion on the GPU.
+    # Convert jittery mouse events into uniform 100Hz control grid
     resampled_telemetry = None
     if telemetry and len(telemetry) >= 2 and HAS_NUMPY:
         logger.info("Resampling telemetry to uniform 100Hz grid...")
-        raw_t = np.array([p['t'] for p in telemetry])
-        raw_x = np.array([p['x'] for p in telemetry])
-        raw_y = np.array([p['y'] for p in telemetry])
-        
-        # Normalize time to [0, duration]
-        raw_t = raw_t - raw_t[0]
+
+        # Vectorized extraction (single pass)
+        tel_arr = np.array([(p['t'], p['x'], p['y']) for p in telemetry])
+        raw_t, raw_x, raw_y = tel_arr[:, 0], tel_arr[:, 1], tel_arr[:, 2]
+
+        # Normalize time: ms to seconds, start at 0, stretch to duration
+        raw_t = (raw_t - raw_t[0]) / 1000.0
         if raw_t[-1] > 0:
-            raw_t = raw_t * (duration / (raw_t[-1] / 1000.0)) # ms to sec mapping
-            
-        # Create uniform grid (100 samples per second of audio)
-        grid_size = int(duration * 100)
+            raw_t = raw_t * (duration / raw_t[-1])
+
+        # Resample to uniform grid
+        grid_size = max(int(duration * 100), 2)
         uniform_t = np.linspace(0, duration, grid_size)
-        
-        resampled_x = np.interp(uniform_t, raw_t / 1000.0, raw_x)
-        resampled_y = np.interp(uniform_t, raw_t / 1000.0, raw_y)
-        
-        # Package for engines
-        resampled_telemetry = []
-        for i in range(grid_size):
-            resampled_telemetry.append({
-                'x': float(resampled_x[i]),
-                'y': float(resampled_y[i]),
-                't': float(uniform_t[i])
-            })
+        resampled_x = np.interp(uniform_t, raw_t, raw_x)
+        resampled_y = np.interp(uniform_t, raw_t, raw_y)
+
+        # Vectorized dict construction
+        resampled_telemetry = [
+            {'x': x, 'y': y, 't': t}
+            for t, x, y in zip(uniform_t.tolist(), resampled_x.tolist(), resampled_y.tolist())
+        ]
 
     try:
-        # 3. Engine Selection
-        # Use resampled telemetry if available, else raw
+        # 3. Engine Selection (lazy load MLX only when needed)
         target_telemetry = resampled_telemetry if resampled_telemetry else telemetry
-        
-        if HAS_MLX:
+
+        if get_mlx() is not None:
             audio_data = MLXEngine.generate(duration, target_telemetry)
         elif HAS_NUMPY:
             audio_data = NumpyEngine.generate(duration, target_telemetry)
         else:
-            logger.error("No audio engines available")
+            logger.error("No audio engines available (need MLX or NumPy/SciPy)")
             sys.exit(1)
-            
+
         # Write Output
         wavfile.write(output_path, 44100, audio_data)
         logger.info(f"Success. File: {output_path}")
+
+    except Exception as e:
+        logger.error(f"Audio generation failed: {e}")
+        sys.exit(1)
+
 
 if __name__ == "__main__":
     main()

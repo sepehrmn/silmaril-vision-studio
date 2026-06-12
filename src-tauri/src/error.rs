@@ -29,8 +29,10 @@ pub enum AppError {
     Config(String),
 }
 
-/// Convert AppError to String for Tauri command compatibility
-/// TODO: Migrate commands to use AppError directly once Tauri supports it
+/// Convert AppError to String for Tauri command compatibility.
+/// Tauri 2.0 commands require Result<T, String> for error serialization.
+/// Once Tauri supports custom error types natively, this can be removed
+/// and commands can return Result<T, AppError> directly.
 impl From<AppError> for String {
     fn from(err: AppError) -> Self {
         err.to_string()
